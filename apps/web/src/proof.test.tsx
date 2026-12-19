@@ -46,6 +46,7 @@ it("does not claim a result without verified evidence", () => {
 
 it("pools tick gaps without crossing seasons and excludes voids from latency", () => {
   render(<Proof records={[season(1, [1, 11, 21, 31]), season(2, [1000, 1024])]} />);
+  expect(screen.getByText("Fresh readings").nextElementSibling?.textContent).toBe("6");
   expect(screen.getByText("10 slots")).toBeTruthy();
   expect(screen.getByText("24 slots")).toBeTruthy();
   expect(screen.getByText("≈ 100 ms")).toBeTruthy();

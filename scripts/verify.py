@@ -5,13 +5,15 @@
     python3 -I scripts/verify.py --last 20
 
 Only read-only JSON-RPC calls. A cold run needs about 25 seconds per 1,200
-transactions at the rate limit, plus paging, idle periods and network delays.
+transactions at the rate limit, plus index lookups and network delays.
 Exit codes: 0 verified, 1 mismatch, 2 incomplete history or usage error.
 """
 import argparse
 import base64
+from contextlib import closing
 import hashlib
 import http.client
+import itertools
 import json
 import math
 import os
@@ -23,18 +25,26 @@ import statistics
 import struct
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
 import zlib
 
 PROGRAM = "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa"
+# The program's ["identity"] PDA is passed to ring_bell, but never to the crank.
+BELL_IDENTITY = "GxYi77nbcxe1jgiiy89jcQjS2VPs6RCqYLJGdoQYWc5Z"
 DEFAULT_MARKET = "CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt"
 DEFAULT_RPC = "https://devnet-eu.magicblock.app"
 TRUST = ["Rollup transaction history and account state", "Oracle prices and publication times",
          "The program’s VRF signature check", "The background rate at opening"]
 PPM = 1_000_000
 BATCH = 25
+SLOTS_PER_SECOND = 100
+TICK_SLOTS = 10
+DEADLINE = 720
+MARGIN = 15
+BLOCK_OPTIONS = {"transactionDetails": "signatures", "maxSupportedTransactionVersion": 1}
 
 
 class Failure(Exception):
@@ -79,7 +89,7 @@ class Rpc:
             time.sleep(max(0, self.next_request - time.monotonic()))
             self.next_request = time.monotonic() + max(0.2, len(params) / 50)
             try:
-                with urllib.request.urlopen(request, timeout=20) as response:
+                with urllib.request.urlopen(request, timeout=3 if method == "getBlock" else 20) as response:
                     body = json.load(response)
                 rows = body if isinstance(body, list) else [body]
                 by_id = {}
@@ -96,7 +106,8 @@ class Rpc:
                             raise Incomplete(f"missing transaction {p[0]} or logs")
                 return results
             except (OSError, ValueError, KeyError, http.client.HTTPException, Incomplete) as exc:
-                if attempt == 4:
+                # Optional block probes retry on nearby slots instead.
+                if method == "getBlock" or attempt == 4:
                     raise Incomplete(f"{method}: {exc}") from exc
                 time.sleep(2**attempt)
 
@@ -126,10 +137,13 @@ class Rpc:
         return [found[row["signature"]] for row in rows]
 
 
-def pages(rpc, address):
+def pages(rpc, address, before=None):
     options = {"limit": 1000}
     seen = set()
     last_slot = math.inf
+    if before:
+        options["before"] = before
+        seen.add(before)
     while True:
         page = rpc.call("getSignaturesForAddress", [address, options])
         if not page:
@@ -305,6 +319,8 @@ def check_instruction(data, accounts, events):
         equal("Traded.buy", e["buy"], int(buy))
         equal("Traded.side", e["side"], side)
         equal("Traded.owner", e["owner"], accounts[0])
+        if len(accounts) >= 3:
+            e["player"] = accounts[2]
         equal("Traded.input", e["amount" if buy else "shares"], amount)
         require(e["shares" if buy else "amount"] >= minimum, "Traded.min_out")
         for prior in events[:-1]:
@@ -321,7 +337,13 @@ def check_instruction(data, accounts, events):
         equal(f"{kind}.void", e["void"], 1)
 
 
-def transaction_events(row, tx, address):
+def transaction_keys(tx):
+    loaded = tx["meta"].get("loadedAddresses") or {}
+    return (tx["transaction"]["message"]["accountKeys"] + loaded.get("writable", [])
+            + loaded.get("readonly", []))
+
+
+def transaction_events(row, tx, address, indexed_by=None):
     sig = row["signature"]
     if not tx or not tx.get("meta") or tx["meta"].get("logMessages") is None:
         raise Incomplete(f"missing transaction {sig} or logs")
@@ -332,8 +354,11 @@ def transaction_events(row, tx, address):
     if meta["err"] is not None:
         return []
     msg = tx["transaction"]["message"]
-    loaded = meta.get("loadedAddresses") or {}
-    keys = msg["accountKeys"] + loaded.get("writable", []) + loaded.get("readonly", [])
+    keys = transaction_keys(tx)
+    if indexed_by:
+        require(indexed_by in keys, f"missing indexed account in {sig}")
+        if address not in keys:
+            return []
     require(address in keys, f"missing market in {sig}")
     inner = {item["index"]: item["instructions"] for item in meta["innerInstructions"] or []}
     instructions = []
@@ -475,7 +500,7 @@ def draw(e, elapsed, meter, requests, k, pool):
     meter.fill(120)
     equal("samples", e["samples"], len(meter.ticks))
     equal("covered_seconds", e["covered_seconds"], meter.covered)
-    reason = 2 if elapsed >= 720 else 1 if meter.covered < 100 else 0
+    reason = 2 if elapsed >= DEADLINE else 1 if meter.covered < 100 else 0
     equal("void_reason", e["void_reason"], reason)
     if reason:
         equal("randomness", e["randomness"], bytes(32))
@@ -540,10 +565,12 @@ def compare_account(market, season, opening, meter, requests, result, pool, proo
 
 
 def replay(season, events, market, rpc, proof=None):
-    if proof is None:
-        proof = report(season, events, market.addresses, rpc)
+    if events is None:
+        raise Incomplete("season events found but no complete range from opening to settlement")
     if not events:
         raise Incomplete("no retained transactions")
+    if proof is None:
+        proof = report(season, events, market.addresses, rpc)
     opening = events[0]
     equal("first event", opening["name"], "SeasonOpened")
     start = opening["at"]
@@ -589,7 +616,7 @@ def replay(season, events, market, rpc, proof=None):
                 fees[e["signature"]] = e["network_fee"]
                 trades.append(e)
             elif name == "BellRequested":
-                require(120 <= elapsed < 720 and meter.covered >= 100, "invalid request")
+                require(120 <= elapsed < DEADLINE and meter.covered >= 100, "invalid request")
                 if requests:
                     require(at - requests[-1]["at"] >= 15, "early retry")
                 equal("attempt", e["attempt"], len(requests) + 1)
@@ -630,74 +657,273 @@ def replay(season, events, market, rpc, proof=None):
     return proof
 
 
-def collect(rpc, address, seasons):
-    """Walk backwards to the first requested opening, then replay forwards.
-
-    A newer season cannot contain earlier ticks or trades. Probe the older
-    edge of each newer range and keep its signatures for delayed harvests.
-    """
-    oldest, newest = seasons[0], seasons[-1]
-    history = {s: [] for s in seasons}
-    deferred = []
-    started = False
-
-    def read(rows):
-        return [e for row, tx in zip(rows, rpc.transactions(rows))
-                for e in transaction_events(row, tx, address)]
-
-    done = False
-    for page in pages(rpc, address):
-        if not started and page:
-            # At most one probe for a whole page of later seasons. Narrow the
-            # boundary on the last page to avoid downloading a whole live season.
-            for end in (len(page), 750, 500, 250):
-                if end > len(page):
-                    continue
-                probe = read([page[end - 1]])
-                if any(e["season_id"] > newest and e["name"] != "Harvested" for e in probe):
-                    deferred.extend(page[:end - 1])
-                    page = page[end - 1:]
-                    break
+def bell_slots(rpc, address, seasons):
+    """Sparse secondary index for older seasons, including retries and other markets."""
+    slots = {}
+    if not seasons:
+        return slots
+    for page in pages(rpc, BELL_IDENTITY):
         for offset in range(0, len(page), BATCH):
             rows = page[offset:offset + BATCH]
-            # Reverse transaction order only, preserving event order within each
-            # transaction (e.g. harvest, opening, trade in one buy).
-            for e in read(rows[::-1])[::-1]:
-                season = e["season_id"]
-                if season in history:
-                    history[season].append(e)
-                    started = True
-                if e["name"] != "Harvested" and (season < oldest or (
-                        season == oldest and e["name"] == "SeasonOpened")):
-                    done = True
-                    break
-            if done:
+            for row, tx in zip(rows, rpc.transactions(rows)):
+                for e in transaction_events(row, tx, address, BELL_IDENTITY):
+                    if e["name"] not in ("BellRequested", "SeasonSettled"):
+                        continue
+                    season = e["season_id"]
+                    if season < seasons[0]:
+                        return slots
+                    if season in seasons:
+                        slots.setdefault(season, e["slot"])
+            if len(slots) == len(seasons):
+                return slots
+    return slots
+
+
+def nearby_block(rpc, slot):
+    """A signature in any transaction in the block can anchor a 'before' query."""
+    for delta in (0, TICK_SLOTS, -TICK_SLOTS, 1, -1):
+        try:
+            block = rpc.call("getBlock", [slot + delta, BLOCK_OPTIONS])
+        except Incomplete:
+            continue
+        if block and block.get("signatures"):
+            return block, slot + delta
+    return {}, slot
+
+
+def tick_hint(rpc, address, season, ceiling, phase):
+    """An expired season may have no ring_bell at all. Sample one crank
+    block every 90 seconds in batches, without paging the market index.
+    """
+    top = ceiling - (ceiling - phase) % TICK_SLOTS
+    stride = 90 * SLOTS_PER_SECOND
+    for high in range(top, 0, -stride * BATCH):
+        slots = range(high, max(0, high - stride * BATCH), -stride)
+        try:
+            blocks = rpc.batch("getBlock", [[s, BLOCK_OPTIONS] for s in slots])
+        except Incomplete:
+            return None
+        rows = [dict(signature=sig, slot=s, err=None) for s, block in zip(slots, blocks)
+                if block for sig in block.get("signatures", [])]
+        if not rows:
+            return None
+        for offset in range(0, len(rows), BATCH):
+            batch = rows[offset:offset + BATCH]
+            for row, tx in zip(batch, rpc.transactions(batch)):
+                if tx["meta"]["err"] is not None or address not in transaction_keys(tx):
+                    continue
+                if tx["slot"] != row["slot"]:
+                    raise Incomplete("block probe returned the wrong slot")
+                for e in transaction_events(row, tx, address):
+                    if e["name"] == "Ticked":
+                        if e["season_id"] == season:
+                            return e["slot"] + (DEADLINE + MARGIN - e["second"]) * SLOTS_PER_SECOND
+                        if e["season_id"] < season:
+                            return None
+    return None
+
+
+def probe_indices(page):
+    """Locate activity without downloading whole pages of idle ticks."""
+    # A season spans more than a page. During drawing even the live crank
+    # emits nothing. Probe transactions outside its regular cadence separately
+    # so a lone retry, timeout or callback between idle edges is still visible.
+    phase = statistics.mode(row["slot"] % TICK_SLOTS for row in page)
+    edges = {0, len(page) - 1}
+    probes = set(edges)
+    for i, row in enumerate(page):
+        if row["slot"] % TICK_SLOTS != phase:
+            probes.add(i)
+        if i and row["slot"] == page[i - 1]["slot"]:
+            probes.update((i - 1, i))
+    # A phase change or an irregular crank is not evidence that the whole
+    # page is active. Bound speculative reads to one batch.
+    if len(probes) > BATCH:
+        probes = edges.union(range(100, len(page), 100))
+    return sorted(probes)
+
+
+def find_harvests(rpc, address, season, events):
+    settlement = next(e for e in events if e["name"] == "SeasonSettled")
+    harvested = {e["owner"] for e in events if e["name"] == "Harvested"}
+    if len(harvested) >= settlement["open_positions"]:
+        return
+    players = {e["owner"]: e["player"] for e in events if e["name"] == "Traded" and "player" in e}
+    for owner, player in players.items():
+        if len(harvested) >= settlement["open_positions"]:
+            break
+        if owner in harvested:
+            continue
+        # A buy in the next season can include the harvest. Start at the
+        # settlement end of this player's index, even for a frequent trader.
+        candidates = []
+        for page in pages(rpc, player):
+            candidates.extend(row for row in page if row["slot"] >= settlement["slot"])
+            if page and page[-1]["slot"] < settlement["slot"]:
                 break
-        if done:
+        candidates.reverse()
+        for offset in range(0, len(candidates), BATCH):
+            rows = candidates[offset:offset + BATCH]
+            for row, tx in zip(rows, rpc.transactions(rows)):
+                for e in transaction_events(row, tx, address, player):
+                    if e["name"] == "Harvested" and e["season_id"] == season and e["owner"] == owner:
+                        events.append(e)
+                        harvested.add(owner)
+            if owner in harvested:
+                break
+    events.sort(key=lambda e: e["slot"])
+
+
+def latest_hint(rpc, head, opened):
+    anchor, slot = head, head["slot"]
+    if anchor.get("blockTime") is None:
+        anchor, slot = nearby_block(rpc, slot)
+    if anchor.get("blockTime") is not None:
+        seconds = opened + DEADLINE + MARGIN - anchor["blockTime"]
+        return slot + seconds * SLOTS_PER_SECOND
+    return None
+
+
+def read_season(rpc, address, season, stream, landing):
+    """Read from a single cursor. Return [] for no events, None for a clipped range."""
+    rows, found = [], {}
+
+    def fetch(indices):
+        missing = [i for i in indices if i not in found]
+        if missing:
+            batch = [rows[i] for i in missing]
+            for i, tx in zip(missing, rpc.transactions(batch)):
+                found[i] = transaction_events(rows[i], tx, address)
+
+    def extend(indices, boundary):
+        # Idle transactions say nothing about the boundary. Only another
+        # season's activity can rule out the rest of the range. Harvests
+        # can be arbitrarily late, even inside another season's opening buy.
+        for offset in range(0, len(indices), BATCH):
+            batch = indices[offset:offset + BATCH]
+            fetch(batch)
+            for i in batch:
+                for e in found[i]:
+                    if e["season_id"] == season and e["name"] == boundary:
+                        return e
+                    if e["name"] == "Harvested":
+                        continue
+                    if boundary == "SeasonOpened" and e["season_id"] < season:
+                        return e
+                    if boundary == "SeasonSettled" and e["season_id"] > season:
+                        return e
+        return None
+
+    def deadline_void(opening):
+        # A timeout can be six idle pages away. First check whether the
+        # probes already located it or proved the season ended earlier.
+        for events in found.values():
+            for e in events:
+                if e["season_id"] == season and e["name"] == "SeasonSettled":
+                    return e["void_reason"] == 2
+                if e["at"] < opening["at"] + DEADLINE and (e["season_id"] > season or
+                        (e["season_id"] == season and e["name"] == "Harvested")):
+                    return False
+        deadline = opening["slot"] + DEADLINE * SLOTS_PER_SECOND
+        window = [i for i in range(pivot - 1, -1, -1)
+                  if abs(rows[i]["slot"] - deadline) <= MARGIN * SLOTS_PER_SECOND]
+        result = extend(window, "SeasonSettled")
+        return result and result["season_id"] == season and result["void_reason"] == 2
+
+    pivot = opening = None
+    previous_start = 0
+    for page in stream:
+        if not page:
+            continue
+        if landing is not None:
+            if not 0 <= landing - page[0]["slot"] <= SLOTS_PER_SECOND:
+                raise Incomplete(f"block cursor missed slot {landing}")
+            landing = None
+        start = len(rows)
+        rows.extend(page)
+        if pivot is None:
+            probes = [start + i for i in probe_indices(page)]
+            fetch(probes)
+            pivot = next((i for i in probes if any(
+                e["season_id"] == season and e["name"] in ("Traded", "SeasonOpened", "Ticked")
+                for e in found[i])), None)
+            if pivot is None:
+                if any(e["season_id"] < season and e["name"] != "Harvested"
+                       for i in probes for e in found[i]):
+                    break
+                previous_start = start
+                continue
+            start = pivot
+            # A trade or fresh sample belongs to the first 120 seconds.
+            # Don't consume an idle hour if the opening itself was pruned.
+            earliest = rows[pivot]["slot"] - (120 + MARGIN) * SLOTS_PER_SECOND
+        stop = next((i for i in range(start, len(rows)) if rows[i]["slot"] < earliest), len(rows))
+        opening = extend(range(start, stop), "SeasonOpened")
+        if opening or stop < len(rows):
             break
 
-    for events in history.values():
-        events.reverse()
-    # Opening a later season can itself harvest a position in this one.
-    needed = sum(e["open_positions"] if e["name"] == "SeasonSettled"
-                 else -int(e["name"] == "Harvested")
-                 for events in history.values() for e in events)
-    deferred.reverse()
-    for offset in range(0, len(deferred), BATCH):
-        if needed <= 0:
-            break
-        for e in read(deferred[offset:offset + BATCH]):
-            if e["season_id"] in history:
-                history[e["season_id"]].append(e)
-                if e["name"] == "Harvested":
-                    needed -= 1
-    if not done:
-        # A pruned prefix must not discard the later, complete seasons.
-        for season, events in history.items():
-            if events:
-                if events[0]["name"] != "SeasonOpened":
-                    history[season] = []
-                break
+    if not opening or opening["season_id"] != season:
+        seen = any(e["season_id"] == season for events in found.values() for e in events)
+        return None if seen else []
+
+    # Walk back towards the tip, including the newer neighbouring page.
+    # A silent drawing interval can straddle the page break.
+    newer = range(pivot - 1, previous_start - 1, -1)
+    drawing = opening["slot"] + (120 + MARGIN) * SLOTS_PER_SECOND
+    split = next((j for j, i in enumerate(newer) if rows[i]["slot"] > drawing), len(newer))
+    boundary = extend(newer[:split], "SeasonSettled")
+    if not boundary and not deadline_void(opening):
+        boundary = extend(newer[split:], "SeasonSettled")
+    if boundary and boundary["season_id"] != season:
+        return None
+
+    events = [e for i in sorted(found, reverse=True) for e in found[i] if e["season_id"] == season]
+    if not any(e["name"] == "SeasonSettled" for e in events):
+        return None
+    find_harvests(rpc, address, season, events)
+    return events
+
+
+def collect(rpc, address, seasons, market=None):
+    """Locate each season independently. Never splice a jump into a replay."""
+    history = {s: [] for s in seasons}
+    walk = pages(rpc, address)
+    tip = next((p for p in walk if p), None)
+    if not tip:
+        return history
+    head = tip[0]
+    phase = statistics.mode(row["slot"] % TICK_SLOTS for row in tip)
+    latest = market.latest if market and market.idle else None
+    older = [s for s in seasons if market and s != latest]
+    bells = bell_slots(rpc, address, older)
+
+    before, ceiling = None, head["slot"]
+    for season in reversed(seasons):
+        landing = slot = None
+        if season == latest:
+            slot = latest_hint(rpc, head, market.opened)
+        elif season in bells:
+            # The first possible bell is 120 seconds after opening.
+            slot = bells[season] + (DEADLINE - 120 + MARGIN) * SLOTS_PER_SECOND
+        elif market:
+            slot = tick_hint(rpc, address, season, ceiling, phase)
+        if slot and 0 < slot < ceiling - SLOTS_PER_SECOND:
+            block, landed = nearby_block(rpc, slot + (phase - slot) % TICK_SLOTS)
+            if block:
+                if season == latest and block.get("blockTime") is not None:
+                    expected = market.opened + DEADLINE + MARGIN
+                    if abs(block["blockTime"] - expected) > MARGIN:
+                        raise Incomplete("block time missed the settlement window")
+                before, ceiling = block["signatures"][0], landed
+                landing = landed
+        stream = pages(rpc, address, before) if before else itertools.chain([tip], walk)
+        history[season] = read_season(rpc, address, season, stream, landing)
+        if history[season]:
+            opening = history[season][0]
+            before, ceiling = opening["signature"], opening["slot"]
+        elif season != latest and slot is not None:
+            # A bell or tick supplied this hint even if the market index was clipped.
+            history[season] = None
     return history
 
 
@@ -724,7 +950,7 @@ def snapshot(rpc, address, seasons, market):
     # A slow download can span several harvests. If the result changed, page
     # again from the new tip so a moving account cannot imply a missing log.
     for _ in range(3):
-        history = collect(rpc, address, seasons)
+        history = collect(rpc, address, seasons, market)
         pending = [s for s in seasons if market.results[s % 32]["open_positions"]]
         if not pending:
             return market, history
@@ -742,8 +968,7 @@ def mismatch(proof, error, persist):
     return 1
 
 
-def verify(args):
-    rpc = Rpc(args.rpc)
+def verify(args, rpc):
     seasons = [args.season] if args.season else []
     addresses = dict(program=PROGRAM, market=args.market)
     try:
@@ -766,7 +991,7 @@ def verify(args):
         return mismatch(report(seasons[0], [], addresses, args.rpc), exc, args.save)
     status = 0
     for season in seasons:
-        proof = report(season, history[season], market.addresses, args.rpc)
+        proof = report(season, history[season] or [], market.addresses, args.rpc)
         try:
             replay(season, history[season], market, args.rpc, proof)
             r, m = proof["result"], proof["metrics"]
@@ -790,6 +1015,12 @@ def verify(args):
     return status
 
 
+def progress(rpc, stopped):
+    # Keep printing even during a slow response or retry backoff.
+    while not stopped.wait(8):
+        print(f"Reading history · {rpc.fetched} transactions downloaded", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -804,9 +1035,13 @@ def main():
     if urllib.parse.urlsplit(args.rpc).scheme not in ("http", "https"):
         parser.error("expected an HTTP(S) RPC endpoint")
     start = time.monotonic()
+    stopped = threading.Event()
     print("Trust: " + " · ".join(TRUST))
     try:
-        return verify(args)
+        rpc = Rpc(args.rpc)
+        with closing(rpc.db):
+            threading.Thread(target=progress, args=(rpc, stopped), daemon=True).start()
+            return verify(args, rpc)
     except Failure as exc:
         print(f"FAIL: {exc}")
         return 1
@@ -815,6 +1050,7 @@ def main():
         print(f"INCOMPLETE HISTORY: {exc}")
         return 2
     finally:
+        stopped.set()
         print(f"Elapsed {time.monotonic() - start:.1f}s")
 
 

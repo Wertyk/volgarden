@@ -26,7 +26,7 @@ python3 -I scripts/verify.py --last 20 --save
 python3 -I -m unittest discover -s scripts/tests
 ```
 
-The defaults select the SOL/USD market on MagicBlock EU devnet. Use `--market` and `--rpc` to change them. Use a public RPC URL because the report includes it in links and commands. A season has about 1,300 transactions, and its first check takes about half a minute. Repeats use a temporary SQLite cache. Older seasons require more signature pages.
+The defaults select the SOL/USD market on MagicBlock EU devnet. Use `--market` and `--rpc` to change them. Use a public RPC URL because the report includes it in links and commands. A season has about 1,300 transactions, and its first check takes about half a minute, also long after the season. The verifier jumps to the season instead of reading the idle time after it. If the node refuses such a jump, it falls back to reading backwards, which takes longer. Repeats use a temporary SQLite cache.
 
 The script trusts the rollup history and account state, oracle prices and publication times, the program’s VRF signature check and the background rate at opening. It replays successful invocations, checks the settlement against the market’s result ring when available, and accounts for every position through the last harvest. For new seasons, `SeasonOpened.last_tick_at` records when the previous price was observed. It must fall in the opening second or the preceding second. The publication must be fresh at both observation and opening. For seasons 1 to 27, which used an earlier event layout, the report says that the observation time was unavailable. Tick gaps are exact in slots. Millisecond estimates use the elapsed seconds and slots from opening to settlement.
 

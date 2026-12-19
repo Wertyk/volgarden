@@ -95,7 +95,7 @@ function Totals({ records }: { records: Verified[] }) {
         <dd>{records.length}</dd>
       </div>
       <div>
-        <dt>Crank reads</dt>
+        <dt>Fresh readings</dt>
         <dd>{reads.toLocaleString("en-US")}</dd>
       </div>
       <div>
