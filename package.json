@@ -7,14 +7,15 @@
     "node": "26.x"
   },
   "scripts": {
+    "market": "tsx tools/market.ts",
     "build": "sh tools/program.sh",
     "generate": "tsx tools/generate.ts",
-    "spike": "node --import tsx tools/spike.ts",
     "test:svm": "sh tools/program.sh test",
     "check": "biome check . && tsc -p tsconfig.base.json && vitest run && pnpm build && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && pnpm test:svm"
   },
   "dependencies": {
     "@solana/kit": "catalog:",
+    "@volgarden/domain": "workspace:*",
     "@volgarden/solana": "workspace:*"
   },
   "devDependencies": {
@@ -23,6 +24,8 @@
     "@codama/renderers-js": "catalog:",
     "@types/node": "catalog:",
     "codama": "catalog:",
+    "esbuild": "catalog:",
+    "fast-check": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

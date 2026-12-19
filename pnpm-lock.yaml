@@ -201,6 +201,12 @@ catalogs:
     codama:
       specifier: 1.11.1
       version: 1.11.1
+    esbuild:
+      specifier: 0.28.2
+      version: 0.28.2
+    fast-check:
+      specifier: 5.0.1
+      version: 5.0.1
     tsx:
       specifier: 4.23.16
       version: 4.23.16
@@ -221,6 +227,9 @@ importers:
       '@solana/kit':
         specifier: 8.7.0
         version: 8.7.0(bufferutil@4.2.0)(typescript@7.1.2)(utf-8-validate@6.1.0)
+      '@volgarden/domain':
+        specifier: workspace:*
+        version: link:packages/domain
       '@volgarden/solana':
         specifier: workspace:*
         version: link:packages/solana
@@ -240,6 +249,12 @@ importers:
       codama:
         specifier: 'catalog:'
         version: 1.11.1
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 5.0.1
       tsx:
         specifier: 'catalog:'
         version: 4.23.16
@@ -250,14 +265,29 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
 
+  packages/application:
+    dependencies:
+      '@volgarden/domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/domain: {}
+
   packages/solana:
     dependencies:
-      '@magicblock-labs/ephemeral-rollups-kit':
-        specifier: 'catalog:'
-        version: 0.20.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)
       '@solana/kit':
         specifier: 8.7.0
         version: 8.7.0(bufferutil@4.2.0)(typescript@5.9.3)(utf-8-validate@6.1.0)
+      '@volgarden/application':
+        specifier: workspace:*
+        version: link:../application
+      '@volgarden/domain':
+        specifier: workspace:*
+        version: link:../domain
+    devDependencies:
+      '@magicblock-labs/ephemeral-rollups-kit':
+        specifier: 'catalog:'
+        version: 0.20.1(bufferutil@4.2.0)(utf-8-validate@6.1.0)
 
 packages:
 
@@ -1636,6 +1666,10 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
+  fast-check@5.0.1:
+    resolution: {integrity: sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA==}
+    engines: {node: '>=22.12.0'}
+
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
     engines: {node: '>=12.0.0'}
@@ -1840,6 +1874,9 @@ packages:
   prompts@2.4.2:
     resolution: {integrity: sha512-NxNv/kLguCA7p3jE8oL2aEBsrJWgAakBpgmgK6lpPWV+WuOmY6r2/zbAVnP+T8bQlA0nzHXSJSJW0Hq7ylaD2Q==}
     engines: {node: '>= 6'}
+
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
   pvtsutils@1.3.6:
     resolution: {integrity: sha512-PLgQXQ6H2FWCaeRak8vvk1GW462lMxB5s3Jm673N82zI4vqtVUPuZdffdZbPDFRoU8kAhItWFtPCWiPpp4/EDg==}
@@ -3951,6 +3988,10 @@ snapshots:
 
   expect-type@1.4.0: {}
 
+  fast-check@5.0.1:
+    dependencies:
+      pure-rand: 8.4.2
+
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
@@ -4110,6 +4151,8 @@ snapshots:
     dependencies:
       kleur: 3.0.3
       sisteransi: 1.0.5
+
+  pure-rand@8.4.2: {}
 
   pvtsutils@1.3.6:
     dependencies:

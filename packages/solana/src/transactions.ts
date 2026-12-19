@@ -1,25 +1,33 @@
 import {
-  appendTransactionMessageInstruction,
+  appendTransactionMessageInstructions,
   type BlockhashLifetimeConstraint,
   createTransactionMessage,
   type Instruction,
-  type KeyPairSigner,
   pipe,
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
+  type TransactionPartialSigner,
 } from "@solana/kit";
 
 export function signInstruction(
-  payer: KeyPairSigner,
+  payer: TransactionPartialSigner,
   ix: Instruction,
+  lifetime: BlockhashLifetimeConstraint,
+) {
+  return signInstructions(payer, [ix], lifetime);
+}
+
+export function signInstructions(
+  payer: TransactionPartialSigner,
+  instructions: readonly Instruction[],
   lifetime: BlockhashLifetimeConstraint,
 ) {
   return pipe(
     createTransactionMessage({ version: 0 }),
     (msg) => setTransactionMessageFeePayerSigner(payer, msg),
     (msg) => setTransactionMessageLifetimeUsingBlockhash(lifetime, msg),
-    (msg) => appendTransactionMessageInstruction(ix, msg),
+    (msg) => appendTransactionMessageInstructions(instructions, msg),
     (msg) => signTransactionMessageWithSigners(msg),
   );
 }

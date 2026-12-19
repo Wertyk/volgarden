@@ -1,0 +1,6 @@
+{
+  "name": "@volgarden/domain",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts"
+}

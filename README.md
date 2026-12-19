@@ -1,6 +1,6 @@
 # VolGarden
 
-Devnet integration probe for MagicBlock EU. It measures a ten-slot Hydra schedule against WIF/USD, tests scoped VRF and returns a sponsored guest account to Solana after ten owner-signed transactions.
+VolGarden is a devnet volatility market on MagicBlock EU. A ten-slot Hydra crank samples an oracle feed, traders buy Storm and Calm shares, and scoped VRF selects a settlement checkpoint. DEW is a six-decimal SPL test token with no monetary value.
 
 ## Build and test
 
@@ -16,18 +16,40 @@ pnpm generate
 
 MagicSVM runs real instruction binaries with synthetic prices, manual Hydra triggers and a simulated VRF oracle. To test a different Hydra build, set `HYDRA_SO` to its absolute path and run `pnpm test:svm`. The simulator uses the host compiler bundled with platform-tools v1.57.
 
-## Devnet
+## Lifecycle
 
-Set `KEYS_DIR` to a directory outside the repository containing funded devnet CLI keypairs `deployer.json` (admin) and `sponsor.json` (guest rent and VRF request). Set `PROGRAM_KEYPAIR` to the external file for `F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa`.
+Initialize the market with its admin and feed address on Solana, then delegate it and schedule ticks on the rollup. Pin that market address in clients. Use the current market crank sequence to derive the next Hydra address. Cancel a missing or obsolete crank before scheduling its replacement. The market funds five crank rentals and permits ten explicit market commits. Player exits are independent of this counter.
 
-```sh
-solana program deploy --url "${BASE_RPC:-https://api.devnet.solana.com}" \
-  --keypair "$KEYS_DIR/deployer.json" --program-id "$PROGRAM_KEYPAIR" target/deploy/volgarden.so
-pnpm spike
-```
+A sponsor can join a player on Solana. The player's device signs trades on the rollup. Anyone can request a bell and harvest settled shares into the player's balance. The owner exits on the rollup before withdrawing on Solana and can rejoin without receiving another grant.
 
-Optional `BASE_RPC`, `ER_RPC` and `ER_WS` override Solana devnet and the HTTPS/WSS endpoints at `devnet-eu.magicblock.app`. The runner checks the EU validator identity. Use a public ER URL because explorer links include it.
+The Rust simulator tests check the vault after every transaction. MagicSVM 0.3.1 leaves stale delegation records after exit. The harness verifies that ownership returned to VolGarden, then removes only the two stale DLP accounts before testing withdrawal and rejoin. The independent replay in `tests-magicsvm/tests/support/replay.rs` uses the IDL and transaction logs to verify a full season. Run `RUST_TEST_NOCAPTURE=1 pnpm test:svm` to print compute budgets and join size.
 
-Run one instance. Repeat `pnpm spike` after interruption. Keep `evidence/spike.state.json` for recovery. A fresh public salt and the sponsor seed derive the unfunded guest signer. No key is saved. The runner cancels the crank after 1,000 observed ticks and leaves the probe delegated. To stop it early, use `pnpm spike --cancel`. Archive the journal and report after completion before starting a new measurement.
+`evidence/spike.json` preserves the earlier EU integration measurements.
 
-`evidence/spike.json` reports adjacent slot gaps, missed updates via the difference between elapsed and observed ticks, and the on-chain lifetime maximum. Latencies include RPC time. Recovered pokes are excluded from the median. Resumed VRF timing includes downtime. Clock drift is ER whole seconds converted to milliseconds minus local receipt time. Balance arrays are ordered Solana first, then ER.
+## Shared TypeScript
+
+- `@volgarden/domain` provides chain-independent views, quotes, settlement and the season clock. Pass whole Unix seconds as bigint. Amounts use six decimals. Prices, fee fractions and slippage use integer millionths. A successful quote includes the post-trade reserves. Check `ok` before using `out`.
+- `@volgarden/application` exports the ports, `JoinGame`, `PlaceTrade`, `CashOut`, `Leaderboard`, `RunKeeper` and `RunBots`. Call `run` for player actions and rankings. Feed fresh snapshots to keeper `step` periodically even when notifications stop. Call bot `step(market, visitors)` on visitor changes as well. Bots wait four idle seconds, pause 2.5–9 seconds between decisions and cap gross season spending at the smaller of 100 DEW and 2% of available pool collateral.
+- `@volgarden/solana` exports the Codama client, `createConfig({ admin })`, `createClients`, `SolanaMarketFeed`, `SolanaPlayerStore`, `SolanaGameActions`, `TransactionSender`, `decodeEvents`, `signerFromBytes` and runtime adapters. Call `actions.senders.rollup.keepWarm()` while trading and invoke its returned cleanup function on teardown. With a warm blockhash, submission uses one RPC request. The fresh quote, confirmation and event readback make separate reads.
+
+Keep the sponsor key on the server. A device can supply a remote sponsor through the kit `TransactionPartialSigner` interface. Owner signatures stay on the device. A withdrawal accepts a DEW token account or a wallet address. For a wallet, the sponsor funds idempotent creation of its DEW token account in the same transaction.
+
+Use one durable `cashJournal(storage, config, owner)` per player. The storage adapter needs synchronous `getItem` and `setItem` methods. Give each withdrawal a unique request ID. After a reload, pass the saved request back to `CashOut.run` with the same ID. The journal stores signatures and block heights before broadcasting. If history has expired and the balance changed, check that signature before authorizing another payment. Season rankings use the most recent season recorded on each player account. Historical rankings across re-entry into newer seasons need archived events.
+
+## Market operator
+
+The orchestrator runs `pnpm market <command>` with `KEYS_DIR` pointing outside the repository. The CLI uses `sponsor.json` in Solana CLI format as the market admin and fee payer. The default network is Solana devnet with the MagicBlock EU rollup and WIF feed. Override endpoints with `BASE_RPC`, `BASE_WS`, `ER_RPC` and `ER_WS`. Keep `PROGRAM` and `FEED` consistent across commands. Changing the admin or feed selects a different market.
+
+| Command      | Behavior                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------- |
+| `init`       | Create the market, mint and vault once. `TREASURY` defaults to 1000000000000 base units. |
+| `delegate`   | Delegate the initialized market. Allow time for rollup activation.                       |
+| `schedule`   | Schedule only when there is no recorded crank.                                           |
+| `status`     | Show addresses, phase, settings, balances, crank health, slot gap and fresh price age.   |
+| `set-config` | Update only supplied settings while idle.                                                |
+| `cancel`     | Cancel a recorded crank, including one whose account has disappeared.                    |
+| `repair`     | Schedule a missing crank or replace a silent one after more than 100 slots.              |
+| `commit`     | Target `COMMIT_NUMBER` from 1 through 10, default 1. Reuse it for retries.               |
+| `audit`      | Compare the vault with player balances, treasury, collateral and all escrows.            |
+
+For initialization and configuration, set `RATE_WINDOW` in seconds, `STRIKE_MUL_PPM` and `FEE_PPM` in millionths, and `SEED_MAX` in base units. Defaults are 600, 1000000, 10000 and 5000000000 respectively. Run admin commands serially. Audit a quiet market because the two RPC snapshots are independent. The audit prints integer base units and exits with code 1 for a nonzero difference. A player visible on both layers after exit counts once using the Solana balance.

@@ -4,7 +4,11 @@
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@magicblock-labs/ephemeral-rollups-kit": "catalog:",
-    "@solana/kit": "catalog:"
+    "@solana/kit": "catalog:",
+    "@volgarden/application": "workspace:*",
+    "@volgarden/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@magicblock-labs/ephemeral-rollups-kit": "catalog:"
   }
 }
