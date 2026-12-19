@@ -1,0 +1,10 @@
+{
+  "name": "@volgarden/solana",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@magicblock-labs/ephemeral-rollups-kit": "catalog:",
+    "@solana/kit": "catalog:"
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "identity": "MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e",
+  "version": {
+    "core": "2.2.0",
+    "solana-core": "4.5.0",
+    "feature-set": 1114245175,
+    "git-commit": "c8d37a1"
+  },
+  "program": "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa",
+  "feed": "Cy6KSY9DCcJ5HiKL3H4ir6XiSC1PczCCJj7LEe9Y8A7x",
+  "probe": "GaLP3fcXdqspe8xHHJz6qKimCMU4yLZkgZVajyhKnszK",
+  "crank": "FGxpPF3wvenLLS5enKTtD3E6AGR7ieV1txhN4yH4ojSU",
+  "guest": "GYZNWoRNMCQmspwr9v2BT9U3yE6X97K8jZoEAd8zvgYu",
+  "owner": "3gbKsqRCtxnuLa2GERm6vmsrcn8EUYZE7k5Qn5h4KUxm",
+  "ticksSeen": 1000,
+  "ticksElapsed": 1000,
+  "durationMs": 100002,
+  "gapSamples": 1000,
+  "medianSlotGap": 10,
+  "worstSlotGap": 10,
+  "lifetimeWorstSlotGap": 10,
+  "ticksPerSecond": 9.99980000399992,
+  "staleTicks": 0,
+  "priceChanges": 259,
+  "driftMs": -735,
+  "firstSlot": 1359378470,
+  "lastSlot": 1359388470,
+  "vrf": {
+    "requestSlot": 1359377778,
+    "fulfilSlot": 1359377783,
+    "latencySlots": 5,
+    "latencyMs": 231,
+    "resumed": false,
+    "randomness": "de162895db6beb6b947a1bec74a4f2865ae3a9d99a959ca93c9ee0c1bbc79828",
+    "callback": {
+      "signature": "4mtxtHhGSBVfJD7Tp2xwSCfxesdfg3pdymaEbrfsSdum9mUhWJa1pZ6fXh5ERdjhpVYaCPt1A2EwBaYKNk6Sn9gN",
+      "explorer": "https://explorer.solana.com/tx/4mtxtHhGSBVfJD7Tp2xwSCfxesdfg3pdymaEbrfsSdum9mUhWJa1pZ6fXh5ERdjhpVYaCPt1A2EwBaYKNk6Sn9gN?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app"
+    }
+  },
+  "trigger": {
+    "signature": "4fEUyap6FvAgA3vQbTTo4hzrXqheC77JvWeCLkbXViba559R5dXXFbN2hoP68ACV9jAbwrxBnBSr6sThJb6ftgmQ",
+    "explorer": "https://explorer.solana.com/tx/4fEUyap6FvAgA3vQbTTo4hzrXqheC77JvWeCLkbXViba559R5dXXFbN2hoP68ACV9jAbwrxBnBSr6sThJb6ftgmQ?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app"
+  },
+  "zeroSolWorked": true,
+  "balancesBefore": [
+    0,
+    0
+  ],
+  "balancesAfter": [
+    0,
+    0
+  ],
+  "pokeLatencyMedianMs": 117,
+  "pokeLatencySamples": 10,
+  "transactions": {
+    "initializeProbe": {
+      "layer": "base",
+      "signature": "hx1MMNbu4kg5QebDivb8LjWakKaP7fhGvDYcnkw4RYSodfWxnPakbdmGF1GPZ3ziT6qaDrELzTXnmC4aWEhNk6j",
+      "explorer": "https://explorer.solana.com/tx/hx1MMNbu4kg5QebDivb8LjWakKaP7fhGvDYcnkw4RYSodfWxnPakbdmGF1GPZ3ziT6qaDrELzTXnmC4aWEhNk6j?cluster=devnet",
+      "startedMs": 1797674702099,
+      "lastValidBlockHeight": 521729183,
+      "slot": 534745443,
+      "latencyMs": 1261,
+      "outcome": "confirmed"
+    },
+    "delegateProbe": {
+      "layer": "base",
+      "signature": "4vDLdnG4ebqHaxpu19UKrEmUhCohGfrD821UMgn1Z56WCzhqGjbjW8NUZfkP2pCsvS3c3Eb2DfRjb48hnn9nSM8q",
+      "explorer": "https://explorer.solana.com/tx/4vDLdnG4ebqHaxpu19UKrEmUhCohGfrD821UMgn1Z56WCzhqGjbjW8NUZfkP2pCsvS3c3Eb2DfRjb48hnn9nSM8q?cluster=devnet",
+      "startedMs": 1797674703424,
+      "lastValidBlockHeight": 521729188,
+      "slot": 534745448,
+      "latencyMs": 1253,
+      "outcome": "confirmed"
+    },
+    "scheduleTick": {
+      "layer": "er",
+      "signature": "2AAwivDQoav1DeSyvjDijrs79U1rRpebzSJxBJyWWLeT2zDdbWp4ArqaXVY8CpweYU6CnfYMyHHfrYrr6TQB8UU7",
+      "explorer": "https://explorer.solana.com/tx/2AAwivDQoav1DeSyvjDijrs79U1rRpebzSJxBJyWWLeT2zDdbWp4ArqaXVY8CpweYU6CnfYMyHHfrYrr6TQB8UU7?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674705059,
+      "lastValidBlockHeight": 1359383701,
+      "slot": 1359377719,
+      "latencyMs": 231,
+      "outcome": "confirmed"
+    },
+    "directTick": {
+      "layer": "er",
+      "signature": "yPMqNsv3s6B76Cw1ZijrGYXiZBqt34NNnd4iJJba7LrFjma3XrfuRmBeXe4F6UY4KQemUMMa6SebysZEBBQtDaw",
+      "explorer": "https://explorer.solana.com/tx/yPMqNsv3s6B76Cw1ZijrGYXiZBqt34NNnd4iJJba7LrFjma3XrfuRmBeXe4F6UY4KQemUMMa6SebysZEBBQtDaw?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674705470,
+      "lastValidBlockHeight": 1359383743,
+      "slot": 1359377750,
+      "latencyMs": 116,
+      "outcome": "IncorrectAuthority"
+    },
+    "requestRandom": {
+      "layer": "er",
+      "signature": "xTMq7iZEM5WTFNemqFtWMVtWoVC8dB3o1tVvR96TUkKa249jeJibqYNCUj8FJsqZLwdsR3fhhEcbh3Mm8WouGvB",
+      "explorer": "https://explorer.solana.com/tx/xTMq7iZEM5WTFNemqFtWMVtWoVC8dB3o1tVvR96TUkKa249jeJibqYNCUj8FJsqZLwdsR3fhhEcbh3Mm8WouGvB?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674705705,
+      "lastValidBlockHeight": 1359383766,
+      "slot": 1359377778,
+      "latencyMs": 170,
+      "outcome": "confirmed"
+    },
+    "openGuest": {
+      "layer": "base",
+      "signature": "SogtuiyZfgZbxJB1NWNhCvbPSBKWeVcPnTthjHvatJj7GJEQ5xSjKTyJohmFmW4tLUXMuKo6tNQGMMmaXbAS5fb",
+      "explorer": "https://explorer.solana.com/tx/SogtuiyZfgZbxJB1NWNhCvbPSBKWeVcPnTthjHvatJj7GJEQ5xSjKTyJohmFmW4tLUXMuKo6tNQGMMmaXbAS5fb?cluster=devnet",
+      "startedMs": 1797674706494,
+      "lastValidBlockHeight": 521729201,
+      "slot": 534745460,
+      "latencyMs": 1241,
+      "outcome": "confirmed"
+    },
+    "poke1": {
+      "layer": "er",
+      "signature": "3tqSqM5EAW6YEpbPqwvfHdoqFi5zjyaCCHUKDnQC6kd3Hxfcmi7fyq6F5UQGY5pSdKrGCdE9emydgiXZeUzqwsp9",
+      "explorer": "https://explorer.solana.com/tx/3tqSqM5EAW6YEpbPqwvfHdoqFi5zjyaCCHUKDnQC6kd3Hxfcmi7fyq6F5UQGY5pSdKrGCdE9emydgiXZeUzqwsp9?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674708158,
+      "lastValidBlockHeight": 1359384011,
+      "slot": 1359378019,
+      "latencyMs": 123,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke2": {
+      "layer": "er",
+      "signature": "SJMGe8q2pSjNdj4rEpKq4VK3KXxua9MXaiPkGR6au2HfzSXr3AVstC5NzbiEmKDhWoA7k6qx5NoJCbyuE9ishyM",
+      "explorer": "https://explorer.solana.com/tx/SJMGe8q2pSjNdj4rEpKq4VK3KXxua9MXaiPkGR6au2HfzSXr3AVstC5NzbiEmKDhWoA7k6qx5NoJCbyuE9ishyM?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674708413,
+      "lastValidBlockHeight": 1359384037,
+      "slot": 1359378044,
+      "latencyMs": 119,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke3": {
+      "layer": "er",
+      "signature": "5grasV1t2DLGaZXLxh9xuDwwtB1AkDrv7RyXiTVZDBn5po9be2tyMisGNoi52V4HdsFwgmRNUPfLeMV8yZgCPZmJ",
+      "explorer": "https://explorer.solana.com/tx/5grasV1t2DLGaZXLxh9xuDwwtB1AkDrv7RyXiTVZDBn5po9be2tyMisGNoi52V4HdsFwgmRNUPfLeMV8yZgCPZmJ?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674708654,
+      "lastValidBlockHeight": 1359384061,
+      "slot": 1359378068,
+      "latencyMs": 116,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke4": {
+      "layer": "er",
+      "signature": "sbh5YKjSwPnsQZUXFsBvLpfnHsZ18EZ62D83vHfnWYXGpQkVRyQTaPivZVE8bxCBjiP6oEyNT9am9U4ZwBq9oep",
+      "explorer": "https://explorer.solana.com/tx/sbh5YKjSwPnsQZUXFsBvLpfnHsZ18EZ62D83vHfnWYXGpQkVRyQTaPivZVE8bxCBjiP6oEyNT9am9U4ZwBq9oep?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674708892,
+      "lastValidBlockHeight": 1359384085,
+      "slot": 1359378092,
+      "latencyMs": 116,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke5": {
+      "layer": "er",
+      "signature": "Dqm41uzCbaUy4gcWmywHZYWG8GYg7weUEsFno4fRdbNwLMZ9VpKA9EWv8cJLshgt4qBANQ15PRAQgLrUCHmeh3h",
+      "explorer": "https://explorer.solana.com/tx/Dqm41uzCbaUy4gcWmywHZYWG8GYg7weUEsFno4fRdbNwLMZ9VpKA9EWv8cJLshgt4qBANQ15PRAQgLrUCHmeh3h?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674709123,
+      "lastValidBlockHeight": 1359384108,
+      "slot": 1359378115,
+      "latencyMs": 117,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke6": {
+      "layer": "er",
+      "signature": "4XpgeTmXHtF3u6H5UiKthmT36SSU4y7ev6AtWbgFWDW79azwjH4SqiXm3MfVagyJaQcvxhv2FP9hRYGXwp8uWhLv",
+      "explorer": "https://explorer.solana.com/tx/4XpgeTmXHtF3u6H5UiKthmT36SSU4y7ev6AtWbgFWDW79azwjH4SqiXm3MfVagyJaQcvxhv2FP9hRYGXwp8uWhLv?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674709377,
+      "lastValidBlockHeight": 1359384133,
+      "slot": 1359378140,
+      "latencyMs": 117,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke7": {
+      "layer": "er",
+      "signature": "o6FGC7sWpptS5ivSX6RXZZgo8gLQriYbvJKcE7CxAw2uYtDNm5RRhvwLzM9F9DWipm1R1UFQ589mE2JBVDzbbSs",
+      "explorer": "https://explorer.solana.com/tx/o6FGC7sWpptS5ivSX6RXZZgo8gLQriYbvJKcE7CxAw2uYtDNm5RRhvwLzM9F9DWipm1R1UFQ589mE2JBVDzbbSs?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674709648,
+      "lastValidBlockHeight": 1359384160,
+      "slot": 1359378167,
+      "latencyMs": 115,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke8": {
+      "layer": "er",
+      "signature": "3dsBXqKvun9Et5syqEPSgaP6iqqnvQ9Be83UpAvs1gJsYsHXmK5rnXS3oDah13xvVcoukftDVwg7paY3Hpo6xg63",
+      "explorer": "https://explorer.solana.com/tx/3dsBXqKvun9Et5syqEPSgaP6iqqnvQ9Be83UpAvs1gJsYsHXmK5rnXS3oDah13xvVcoukftDVwg7paY3Hpo6xg63?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674709889,
+      "lastValidBlockHeight": 1359384184,
+      "slot": 1359378192,
+      "latencyMs": 119,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke9": {
+      "layer": "er",
+      "signature": "FhS3qJVbiCkX8VPWvn68zqiEbXfgFCzSgche4N1BmaryyB3UiGC91sjjjpcX1D6mtMjRy3e2cupuTuXw4dHRNmT",
+      "explorer": "https://explorer.solana.com/tx/FhS3qJVbiCkX8VPWvn68zqiEbXfgFCzSgche4N1BmaryyB3UiGC91sjjjpcX1D6mtMjRy3e2cupuTuXw4dHRNmT?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674710141,
+      "lastValidBlockHeight": 1359384210,
+      "slot": 1359378217,
+      "latencyMs": 119,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "poke10": {
+      "layer": "er",
+      "signature": "2QUpqpy5PtELuS4ucyR3wwAFyv38Gw3LLZxfMKZCgFsWfAgrD9ME8x2DLXv74A5PmWGYdDMRKN4DKR1grDxo67X",
+      "explorer": "https://explorer.solana.com/tx/2QUpqpy5PtELuS4ucyR3wwAFyv38Gw3LLZxfMKZCgFsWfAgrD9ME8x2DLXv74A5PmWGYdDMRKN4DKR1grDxo67X?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674710378,
+      "lastValidBlockHeight": 1359384233,
+      "slot": 1359378240,
+      "latencyMs": 117,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "closeGuest": {
+      "layer": "er",
+      "signature": "5tgM17odzi2GikvBUPqUhxGikwMba2qsphHoStj6A9bKe4oax8jmfhojdPLsWCcu1gymNuxpuuHnhMwjGXaDtxuf",
+      "explorer": "https://explorer.solana.com/tx/5tgM17odzi2GikvBUPqUhxGikwMba2qsphHoStj6A9bKe4oax8jmfhojdPLsWCcu1gymNuxpuuHnhMwjGXaDtxuf?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674710610,
+      "lastValidBlockHeight": 1359384257,
+      "slot": 1359378264,
+      "latencyMs": 126,
+      "outcome": "confirmed",
+      "feeLamports": 0
+    },
+    "cancelTick": {
+      "layer": "er",
+      "signature": "5DX2eGUvTYQqLKG6RCuRKZaAU1MYy8JBDpWu8qn6wuY2c1w3SKijkG7opj6HFqnFUksaAuzXPZSdYcvndQdVaS6t",
+      "explorer": "https://explorer.solana.com/tx/5DX2eGUvTYQqLKG6RCuRKZaAU1MYy8JBDpWu8qn6wuY2c1w3SKijkG7opj6HFqnFUksaAuzXPZSdYcvndQdVaS6t?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app",
+      "startedMs": 1797674813183,
+      "lastValidBlockHeight": 1359394514,
+      "slot": 1359388521,
+      "latencyMs": 110,
+      "outcome": "confirmed"
+    }
+  }
+}

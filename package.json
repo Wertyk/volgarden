@@ -1,0 +1,30 @@
+{
+  "name": "volgarden",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "build": "sh tools/program.sh",
+    "generate": "tsx tools/generate.ts",
+    "spike": "node --import tsx tools/spike.ts",
+    "test:svm": "sh tools/program.sh test",
+    "check": "biome check . && tsc -p tsconfig.base.json && vitest run && pnpm build && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && pnpm test:svm"
+  },
+  "dependencies": {
+    "@solana/kit": "catalog:",
+    "@volgarden/solana": "workspace:*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@codama/nodes-from-anchor": "catalog:",
+    "@codama/renderers-js": "catalog:",
+    "@types/node": "catalog:",
+    "codama": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

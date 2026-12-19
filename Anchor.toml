@@ -1,0 +1,13 @@
+[toolchain]
+package_manager = "pnpm"
+
+# Prevent first-build key sync in Anchor 1.2.2, before --ignore-keys takes effect.
+[programs.localnet]
+volgarden = "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa"
+
+[programs.devnet]
+volgarden = "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
