@@ -1,0 +1,14 @@
+*
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!tsconfig.base.json
+!apps
+!packages
+**/node_modules
+**/dist
+**/.env*
+**/*.sqlite*
+**/test-results
+**/playwright-report
+**/*.log

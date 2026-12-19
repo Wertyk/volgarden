@@ -1,0 +1,20 @@
+{
+  "name": "@volgarden/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node26 --format=esm --outfile=dist/server.mjs",
+    "start": "node dist/server.mjs",
+    "check": "biome check src && tsc -p tsconfig.json && vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "catalog:",
+    "@solana/kit": "catalog:",
+    "@volgarden/application": "workspace:*",
+    "@volgarden/domain": "workspace:*",
+    "@volgarden/solana": "workspace:*",
+    "hono": "catalog:",
+    "zod": "catalog:"
+  }
+}

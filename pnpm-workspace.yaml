@@ -2,6 +2,20 @@ packages:
   - packages/*
   - apps/*
 catalog:
+  "@hono/node-server": 2.1.13
+  hono: 5.0.3
+  zod: 4.6.7
+  "@fontsource-variable/fraunces": 5.3.2
+  "@fontsource/ibm-plex-mono": 5.3.2
+  "@playwright/test": 1.66.1
+  "@testing-library/dom": 10.4.2
+  "@testing-library/react": 16.3.3
+  jsdom: 31.3.0
+  "@types/react": 19.3.4
+  "@types/react-dom": 19.3.0
+  react: 19.3.1
+  react-dom: 19.3.1
+  vite: 8.4.4
   "@biomejs/biome": 2.6.11
   "@codama/nodes-from-anchor": 1.5.7
   "@codama/renderers-js": 2.9.1
