@@ -191,3 +191,37 @@ test("buying either side keeps Sell directly below the visible orders", async ({
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   }
 });
+
+test("the proof uses local evidence, fits the screen and links to settlement", async ({ page }) => {
+  const unexpected: string[] = [];
+  page.on("pageerror", (e) => unexpected.push(e.message));
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.hostname !== "127.0.0.1" || url.pathname.startsWith("/api/")) {
+      unexpected.push(req.url());
+    }
+  });
+  await page.goto("/proof");
+  await expect(page.getByRole("heading", { name: /Season evidence/ })).toBeVisible();
+  const ledger = page.getByRole("table");
+  if (await ledger.isVisible()) {
+    const settlements = ledger.getByRole("link", { name: /Settlement for season/ });
+    await expect(settlements.first()).toHaveAttribute(
+      "href",
+      /^https:\/\/explorer.solana.com\/tx\//,
+    );
+    const count = await settlements.count();
+    expect(count).toBeGreaterThan(0);
+    await page.getByRole("combobox").selectOption({ index: count - 1 });
+    const label = await settlements.last().getAttribute("aria-label");
+    const id = label?.split(" ").at(-1);
+    await expect(page.locator("code")).toContainText(`python3 -I scripts/verify.py --season ${id}`);
+  } else {
+    await expect(page.getByText(/No verified seasons yet/)).toBeVisible();
+  }
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()?.width ?? 0,
+  );
+  expect(unexpected).toEqual([]);
+});

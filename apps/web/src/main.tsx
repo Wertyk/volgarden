@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useAccount } from "./account";
 import { Sky, Speaker, Sprig } from "./etchings";
@@ -28,7 +28,20 @@ function reveal(id: string) {
     section.scrollIntoView({ block: "start" });
   }
 }
+const ProofPage = lazy(() => import("./proof"));
+
 export function App() {
+  if (location.pathname === "/proof" || location.pathname === "/proof/") {
+    return (
+      <Suspense fallback={<p>Opening season evidence…</p>}>
+        <ProofPage />
+      </Suspense>
+    );
+  }
+  return <MarketPage />;
+}
+
+function MarketPage() {
   const { session, tape, observation, players, scanFailed, age, frozen, unavailable, retry } =
     useFeed();
   const account = useAccount(session, frozen);
@@ -39,6 +52,16 @@ export function App() {
   const [remaining, setRemaining] = useState<readonly Hint[]>(() =>
     hints.filter((h) => !preference(h)),
   );
+  const traded = account.lastTrade !== undefined;
+  useEffect(() => {
+    if (!traded) return;
+    const timeout = setTimeout(() => {
+      for (const hint of hints) remember(hint, "seen");
+      setRemaining([]);
+    }, 10_000);
+    return () => clearTimeout(timeout);
+  }, [traded]);
+
   function retire(h: Hint) {
     if (account.ready) {
       remember(h, "seen");
@@ -71,10 +94,6 @@ export function App() {
   const garden =
     me && me.seasonId === m?.seasonId ? [me, ...players.filter((p) => p.owner !== owner)] : players;
   const last = account.last;
-  const proof = location.pathname === "/proof";
-  useEffect(() => {
-    if (proof) reveal("proof");
-  }, [proof]);
   return (
     <>
       <header>
@@ -257,27 +276,6 @@ export function App() {
             <Withdrawal account={account} disabled={disabled} />
           </div>
         </div>
-        {proof && (
-          <details id="proof" open>
-            <summary>Market evidence</summary>
-            <p>
-              Crank reads count fresh samples in the season. New prices count changes in SOL/USD.
-              When the opening was missed, ≥ counts changes visible in earlier checkpoints plus
-              changes observed since connecting.
-            </p>
-            {session && (
-              <p>
-                <a href={explorer(session.market)}>Market account · {session.market}</a>
-              </p>
-            )}
-            {m && (
-              <p>
-                Last tick slot {m.lastTickSlot.toString()} · {m.coveredSeconds} covered seconds ·
-                Sum of squares {m.sumSq.toString()}
-              </p>
-            )}
-          </details>
-        )}
       </main>
       <footer>
         Solana devnet · MagicBlock Ephemeral Rollup <span>Test DEW has no monetary value.</span>

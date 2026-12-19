@@ -75,9 +75,16 @@ export function Trade({
                 {side === "storm" ? "It will shake" : "It will settle"} <i>—</i>{" "}
                 <b>{names[side]}</b>
               </span>
-              <small>
+              <small className={vm?.result ? "nextSeason" : undefined}>
                 {!vm?.canTrade ? (
                   "Trading paused"
+                ) : vm.phase === "idle" && vm.result ? (
+                  <>
+                    Your next buy opens season {vm.season.toString()}
+                    {quote && !quote.reason && (
+                      <span className="nextQuote"> Pays up to {format(quote.out)} DEW</span>
+                    )}
+                  </>
                 ) : quote && !quote.reason ? (
                   <>
                     Pays up to {format(quote.out)} DEW

@@ -222,3 +222,57 @@ it("rings silently after five unclaimed seconds, once across tabs and reloads", 
     vi.useRealTimers();
   }
 });
+
+it.each(["result", "void"])("explains the next buy on both orders after %s", async (mode) => {
+  show(mode);
+  await screen.findByText("Practice feed");
+  expect(screen.getAllByText(/Your next buy opens season 2/)).toHaveLength(2);
+  expect(screen.queryByText("Quote unavailable")).toBeNull();
+});
+
+it("keeps the next season visible while the opening price is stale", async () => {
+  const composition = await import("./composition");
+  const { fakeSession } = await import("./fake");
+  const session = fakeSession("result");
+  const snapshot = await session.feed.snapshot();
+  session.feed.subscribe = (push, status) => {
+    status("online");
+    const m = snapshot.market;
+    push({ ...snapshot, market: { ...m, meter: { ...m.meter, publishedAt: 0n } } });
+    return () => {};
+  };
+  vi.spyOn(composition, "compose").mockResolvedValueOnce(session);
+  show("result");
+  await screen.findByText("Waiting for a fresh price.");
+  expect(screen.getAllByText(/Your next buy opens season 2/)).toHaveLength(2);
+  expect(screen.queryByText("Quote unavailable")).toBeNull();
+  expect(screen.queryByText(/Pays up to/)).toBeNull();
+});
+
+it("retires the remaining hints ten seconds after the first confirmed trade", async () => {
+  await play("live");
+  await screen.findByText("1,000.00 DEW");
+  vi.useFakeTimers();
+  try {
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /It will shake/ })));
+    expect(screen.getByText(/Bought/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /It will settle/ })));
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(screen.getByText(/Tall spikes/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByText(/Tall spikes|Trade the gap/)).toBeNull();
+    expect(localStorage.getItem("vg:strip")).toBe("seen");
+    expect(localStorage.getItem("vg:scale")).toBe("seen");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens the proof without a live market connection", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("offline"));
+  history.replaceState(null, "", "/proof");
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: /Season evidence/i })).toBeTruthy();
+  expect(request).not.toHaveBeenCalled();
+});

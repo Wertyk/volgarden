@@ -16,6 +16,22 @@ pnpm generate
 
 MagicSVM runs real instruction binaries with synthetic prices, manual Hydra triggers and a simulated VRF oracle. To test a different Hydra build, set `HYDRA_SO` to its absolute path and run `pnpm test:svm`. The simulator uses the host compiler bundled with platform-tools v1.57.
 
+## Verify a season
+
+Use Python 3.11 or newer from the repository root. The independent verifier needs only the standard library and read access to the rollup.
+
+```sh
+python3 -I scripts/verify.py --season 8
+python3 -I scripts/verify.py --last 20 --save
+python3 -I -m unittest discover -s scripts/tests
+```
+
+The defaults select the SOL/USD market on MagicBlock EU devnet. Use `--market` and `--rpc` to change them. Use a public RPC URL because the report includes it in links and commands. The first check of season 8 took 31 seconds for 1,377 transactions. A repeat took 3.6 seconds using the temporary SQLite cache. Older seasons require more signature pages.
+
+The script trusts the rollup history and account state, oracle prices and publication times, the program’s VRF signature check and the background rate at opening. It replays successful invocations, checks the settlement against the market’s result ring when available, and accounts for every position through the last harvest. Tick gaps are exact in slots. Millisecond estimates use the elapsed seconds and slots from opening to settlement.
+
+Exit code `0` means verified, `1` indicates a mismatch, and `2` indicates incomplete history, pending settlement or harvests, or an invocation error. Only verified seasons are saved to `evidence/season-<N>.json`. Rebuild the web app with `pnpm --filter @volgarden/web build` to include new reports on `/proof`.
+
 ## Lifecycle
 
 Initialize the market with its admin and feed address on Solana, then delegate it and schedule ticks on the rollup. Pin that market address in clients. Use the current market crank sequence to derive the next Hydra address. Cancel a missing or obsolete crank before scheduling its replacement. The market funds five crank rentals and permits ten explicit market commits. Player exits are independent of this counter.

@@ -11,7 +11,7 @@
     "build": "sh tools/program.sh",
     "generate": "tsx tools/generate.ts",
     "test:svm": "sh tools/program.sh test",
-    "check": "biome check . && tsc -p tsconfig.base.json && vitest run && pnpm build && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && pnpm test:svm"
+    "check": "biome check . && tsc -p tsconfig.base.json && vitest run && python3 -I -B -m unittest discover -s scripts/tests && pnpm build && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && pnpm test:svm"
   },
   "dependencies": {
     "@solana/kit": "catalog:",

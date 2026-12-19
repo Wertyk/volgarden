@@ -1,0 +1,138 @@
+.proof {
+  margin-bottom: 36px;
+  overflow-wrap: anywhere;
+}
+.proof h1 em {
+  display: inline;
+}
+.proof h2,
+.proof h3 {
+  font: 520 26px / 1.15 var(--display);
+  letter-spacing: -0.03em;
+  margin: 24px 0 12px;
+}
+.proof h3 {
+  font-size: 21px;
+}
+.proof p,
+.proof li {
+  font:
+    17px / 1.45 Georgia,
+    serif;
+}
+.proof .proof-intro {
+  max-width: 780px;
+  margin: 0 auto 26px;
+  font-size: 20px;
+  text-align: center;
+}
+.proof-totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 18px 10px;
+  padding: 18px 0;
+  border-block: 3px double var(--ink);
+}
+.proof dt {
+  font-size: 12px;
+}
+.proof dd {
+  margin: 3px 0 0;
+}
+.proof-totals dd {
+  font: 550 clamp(18px, 1.6vw, 22px) / 1.2 var(--display);
+  color: var(--green);
+}
+.proof-totals small {
+  display: block;
+  margin-top: 3px;
+  font: 12px var(--figures);
+}
+.proof section {
+  border-top: 1px solid;
+}
+.proof table {
+  font-size: 13px;
+  margin-bottom: 28px;
+}
+.proof th,
+.proof td {
+  padding: 8px 4px;
+}
+.proof thead {
+  background: #e8e4d1;
+}
+.proof-trace {
+  display: block;
+  width: clamp(100px, 14vw, 160px);
+  color: var(--green);
+}
+.proof-notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4%;
+}
+.proof select,
+.proof code {
+  color: inherit;
+  font: 14px / 1.5 var(--figures);
+  padding: 4px 8px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+.proof code {
+  display: block;
+  padding: 12px;
+  background: #e8e4d1;
+  border: none;
+  user-select: all;
+}
+.proof-notes dl div {
+  padding: 7px 0;
+  border-top: 1px dotted var(--rule);
+}
+.proof-notes dt {
+  text-transform: capitalize;
+  color: var(--green);
+}
+.proof ul {
+  padding-left: 20px;
+}
+@media (max-width: 1000px) {
+  .proof-totals {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 800px) {
+  .proof-notes {
+    display: block;
+  }
+  .proof .proof-intro {
+    font-size: 17px;
+  }
+  .proof-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .proof tr > :nth-child(4),
+  .proof tr > :nth-child(5),
+  .proof tr > :nth-child(7) {
+    display: none;
+  }
+}
+@media (max-width: 550px) {
+  .proof .sky {
+    display: none;
+  }
+  .proof table {
+    font-size: 11px;
+  }
+  .proof-trace {
+    width: clamp(46px, 17vw, 86px);
+  }
+  .proof th,
+  .proof td {
+    padding: 10px 2px;
+  }
+}

@@ -1014,6 +1014,14 @@ nav button:hover,
     font-size: 11px;
   }
 }
+@media (max-width: 480px) {
+  .bet small.nextSeason {
+    font: 10px / 14px var(--display);
+  }
+  .bet small.nextSeason .nextQuote {
+    font-family: var(--figures);
+  }
+}
 @media (max-width: 370px) {
   .bet > span {
     font-size: 13px;
