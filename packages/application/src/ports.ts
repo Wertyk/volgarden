@@ -1,4 +1,10 @@
-import type { MarketView, PlayerView, Side } from "@volgarden/domain";
+import {
+  BELL_TIMEOUT,
+  type MarketView,
+  type PlayerView,
+  SEASON_SECONDS,
+  type Side,
+} from "@volgarden/domain";
 
 export interface Snapshot {
   market: MarketView;
@@ -27,6 +33,7 @@ export interface Fill {
   fee: bigint;
 }
 export interface Pending {
+  blockhash?: string;
   signature: string;
   lastValidBlockHeight: bigint;
 }
@@ -41,13 +48,21 @@ export interface GameActions {
   ringBell(): Promise<void>;
   voidSeason(): Promise<void>;
   exit(owner: string, save: BeforeSend): Promise<void>;
-  withdraw(owner: string, destination: string, amount: bigint, save: BeforeSend): Promise<void>;
+  validateDestination?(destination: string): Promise<void>;
+  withdraw(
+    owner: string,
+    destination: string,
+    amount: bigint,
+    save: BeforeSend,
+    usedBlockhashes?: readonly string[],
+  ): Promise<void>;
   status(layer: "base" | "rollup", tx: Pending): Promise<TxStatus>;
   tickFallback(): Promise<void>;
   repairCrank(): Promise<void>;
 }
 export interface Clock {
   nowMs(): number;
+  elapsedMs?(): number;
   sleep(ms: number): Promise<void>;
 }
 export interface Random {
@@ -66,9 +81,25 @@ export interface Game {
 }
 export class GameError extends Error {
   readonly code: string;
-  constructor(code: string) {
-    super(code);
+  constructor(code: string, message = code) {
+    super(message);
     this.code = code;
   }
 }
 export const seconds = (clock: Clock) => BigInt(Math.floor(clock.nowMs() / 1000));
+
+// Repeated reads of an unchanged account do not reset elapsed time. The
+// longest useful extrapolation is the lifetime of an unsettled season.
+export class ChainTime {
+  private at?: bigint;
+  private received = 0;
+  now(m: MarketView, clock: Clock) {
+    const local = clock.elapsedMs?.() ?? clock.nowMs();
+    if (this.at !== m.lastAt) {
+      this.at = m.lastAt;
+      this.received = local;
+    }
+    const elapsed = Math.floor(Math.max(0, local - this.received) / 1000);
+    return this.at + BigInt(Math.min(elapsed, Number(SEASON_SECONDS + BELL_TIMEOUT)));
+  }
+}

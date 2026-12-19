@@ -114,7 +114,7 @@ class Rpc:
             else:
                 missing.append(sig)
         if missing:
-            options = {"encoding": "json", "maxSupportedTransactionVersion": 0}
+            options = {"encoding": "json", "maxSupportedTransactionVersion": 1}
             fetched = self.batch("getTransaction", [[sig, options] for sig in missing])
             with self.db:
                 for sig, tx in zip(missing, fetched):
@@ -201,8 +201,8 @@ class Market:
 
 # Borsh, little endian, no padding. Every event starts with market, at, season_id.
 LAYOUTS = {
-    "SeasonOpened": ("qqqII4QI", "opened_at previous_price published_at measured_seconds "
-                     "rate_window k rate seed strike_mul_ppm fee_ppm"),
+    "SeasonOpened": ("qqqII4QIq", "opened_at previous_price published_at measured_seconds "
+                     "rate_window k rate seed strike_mul_ppm fee_ppm last_tick_at"),
     "Ticked": ("QBqqQ", "sample second price publish_time sum_sq"),
     "Traded": ("32sBB5Q", "owner side buy amount shares fee storm_reserve calm_reserve"),
     "BellRequested": ("Q", "attempt"),
@@ -218,6 +218,10 @@ def decode(encoded):
         data = base64.b64decode(encoded, validate=True)
         name = EVENTS[data[:8]]
         fmt, fields = LAYOUTS[name]
+        # Before the tick-age rule, SeasonOpened ended at fee_ppm.
+        if name == "SeasonOpened" and len(data) == struct.calcsize("<8s32sqQ" + fmt[:-1]):
+            fmt = fmt[:-1]
+            fields = fields.removesuffix(" last_tick_at")
         values = struct.unpack("<32sqQ" + fmt, data[8:])
     except (ValueError, KeyError, struct.error) as exc:
         raise Failure(f"invalid VolGarden event: {exc}") from exc
@@ -522,6 +526,12 @@ def replay(season, events, market, rpc):
     equal("first event", opening["name"], "SeasonOpened")
     start = opening["at"]
     equal("opened_at", opening["opened_at"], start)
+    trust = TRUST.copy()
+    if "last_tick_at" in opening:
+        require(start - opening["last_tick_at"] in (0, 1), "invalid opening tick time")
+        fresh(opening["last_tick_at"], opening["previous_price"], opening["published_at"])
+    else:
+        trust.append("Legacy opening without a recorded observation time")
     require(opening["measured_seconds"] >= 300, "opening during warmup")
     require(1 <= opening["rate_window"] <= 1800, "invalid rate_window")
     require(opening["strike_mul_ppm"] > 0, "invalid strike_mul_ppm")
@@ -609,7 +619,7 @@ def replay(season, events, market, rpc):
         command.extend(["--rpc", rpc])
     return dict(status="verified", season=season, rpc=rpc, addresses=market.addresses, ring=ring,
                 command=shlex.join(command + ["--save"]),
-                trust=TRUST, metrics=metrics, links=links, result=result, inputs=inputs)
+                trust=trust, metrics=metrics, links=links, result=result, inputs=inputs)
 
 
 def collect(rpc, address, seasons):
@@ -729,6 +739,8 @@ def verify(args):
         try:
             proof = replay(season, history[season], market, args.rpc)
             r, m = proof["result"], proof["metrics"]
+            for note in proof["trust"][len(TRUST):]:
+                print(f"Season {season}: {note}")
             draw_text = f"VOID {r['void_reason']}" if r["void"] else f"bell {r['bell']}"
             saved = f" → {save(proof)}" if args.save else ""
             timing = ""

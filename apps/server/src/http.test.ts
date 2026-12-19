@@ -7,7 +7,7 @@ import { afterAll, expect, it, vi } from "vitest";
 import { Refused } from "./cosign";
 import { clientIp, http } from "./http";
 import { Live } from "./live";
-import { Limited } from "./sponsor";
+import { Duplicate, JoinPending, Limited, LowSponsorBalance } from "./sponsor";
 
 const root = mkdtempSync(join(tmpdir(), "garden-"));
 mkdirSync(join(root, "assets"));
@@ -25,6 +25,7 @@ function fake() {
   const log = vi.fn();
   const app = http({
     config,
+    capacity: async () => true,
     sponsor: admin,
     live,
     join,
@@ -141,7 +142,7 @@ it("maps refusals and never echoes request bodies, secrets, IPs or RPC errors", 
   join.mockRejectedValueOnce(failure);
   const failed = await post("/api/join", { owner: admin }, { "fly-client-ip": "192.0.2.4" });
   expect(failed.status).toBe(503);
-  expect(await failed.json()).toEqual({ error: "sponsor" });
+  expect(await failed.json()).toEqual({ error: "network" });
   expect(log).toHaveBeenCalledWith({
     event: "request_failed",
     action: "join",
@@ -194,5 +195,25 @@ it("counts open streams, emits bot updates and a 15 second heartbeat, closes on 
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("reports withdrawal capacity, temporary conflicts and definite refusals separately", async () => {
+  const { app, join, relay, post } = fake();
+  expect(await (await app.request("/api/capacity")).json()).toEqual({ withdraw: true });
+  for (const error of [new JoinPending(), new Duplicate()]) {
+    join.mockRejectedValueOnce(error);
+    const r = await post("/api/join", { owner: admin });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: "pending", retryAfterSeconds: expect.any(Number) });
+  }
+  for (const [failure, error] of [
+    [new LowSponsorBalance(), "sponsor"],
+    [new Refused("destination"), "destination"],
+    [new Refused("shape"), "invalid"],
+    [Error("offline"), "network"],
+  ] as const) {
+    relay.mockRejectedValueOnce(failure);
+    expect(await (await post("/api/withdraw", { transaction: "test" })).json()).toEqual({ error });
   }
 });

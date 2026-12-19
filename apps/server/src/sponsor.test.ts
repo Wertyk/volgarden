@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { BeforeSend, TxStatus } from "@volgarden/application";
 import { expect, it, vi } from "vitest";
 import { reason } from "./log";
-import { Sponsor } from "./sponsor";
+import { type ReserveRelay, Sponsor } from "./sponsor";
 
 const hour = 3600000;
 function fake() {
@@ -11,7 +11,7 @@ function fake() {
   const players = new Set<string>();
   const chain = {
     exists: vi.fn(async (owner: string) => players.has(owner)),
-    balance: vi.fn(async () => 100n),
+    balance: vi.fn(async () => 500_000_000n),
     status: vi.fn(async (): Promise<TxStatus> => "pending"),
     join: vi.fn(async (owner: string, save: BeforeSend) => {
       await save({ signature: owner, lastValidBlockHeight: 900n });
@@ -92,13 +92,9 @@ it("fails closed at low balance and after ambiguous RPC submission until expiry"
 });
 it("counts relays independently and refuses a replay after restart before sending", async () => {
   const { s, restart } = fake();
-  const send = (sig: string) => async (reserve: (id: string) => void) => {
-    reserve(sig);
-    return sig;
-  };
   await s.relay("one", send("a"));
   await expect(restart().relay("two", send("a"))).rejects.toThrow("duplicate");
-  await expect(s.relay("one", send("b"))).rejects.toThrow("limit");
+  await s.relay("one", send("b"));
   await s.join("another", "one");
 });
 
@@ -120,7 +116,7 @@ it("keeps joins single-paid for 200 owners across RPC interruptions, duplicate c
           fail();
           return payments.has(owner);
         },
-        balance: async () => 100n,
+        balance: async () => 500_000_000n,
         status: async (tx) => {
           fail();
           return receipts.has(tx.signature) ? "confirmed" : "expired";
@@ -164,7 +160,7 @@ it("reconciles the latest receipt when attempts have the same timestamp", async 
     {
       exists: async () => false,
       status: async (tx) => (tx.signature === "1" ? "failed" : "pending"),
-      balance: async () => 100n,
+      balance: async () => 500_000_000n,
       join: async (_, save) => {
         const signature = String(++sequence);
         await save({ signature, lastValidBlockHeight: 99n });
@@ -179,4 +175,72 @@ it("reconciles the latest receipt when attempts have the same timestamp", async 
   await expect(sponsor.join("owner", "client")).rejects.toThrow("pending");
   expect(sequence).toBe(2);
   db.close();
+});
+
+const send =
+  (sig: string, create = false) =>
+  async (reserve: ReserveRelay) => {
+    await reserve(sig, create, 900n);
+    return sig;
+  };
+it("reserves lamports before concurrent joins and frees the hold after confirmation", async () => {
+  const { s, chain } = fake();
+  chain.balance.mockResolvedValue(12_000_050n);
+  const release = Promise.withResolvers<void>();
+  const reserved = Promise.withResolvers<void>();
+  chain.join.mockImplementationOnce(async (owner, save) => {
+    await save({ signature: owner, lastValidBlockHeight: 1n });
+    reserved.resolve();
+    await release.promise;
+    return owner;
+  });
+  const first = s.join("alice", "one");
+  await reserved.promise;
+  await expect(s.join("bob", "two")).rejects.toThrow("sponsor");
+  release.resolve();
+  await first;
+  expect(await s.join("bob", "two")).toBe("bob");
+});
+it("retains an ambiguous relay reservation across restart until expiry, with separate costs", async () => {
+  const { s, chain, restart } = fake();
+  chain.balance.mockResolvedValue(3_000_050n);
+  await expect(
+    s.relay(
+      "one",
+      async (reserve) => {
+        await reserve("held", true, 900n);
+        throw Error("offline");
+      },
+      "withdraw",
+    ),
+  ).rejects.toThrow("offline");
+  expect(await restart().capacity("two")).toBe(false);
+  await expect(s.relay("two", send("b"))).rejects.toThrow("sponsor");
+  chain.status.mockResolvedValue("expired");
+  expect(await restart().capacity("two")).toBe(true);
+  chain.balance.mockResolvedValue(50_050n);
+  await expect(s.relay("one", send("ata", true))).rejects.toThrow("sponsor");
+  await expect(s.relay("one", send("again"), "rejoin")).rejects.toThrow("sponsor");
+  await expect(s.relay("one", send("existing"))).resolves.toBe("existing");
+});
+it("maintains separate address, hourly and daily windows for withdrawals and returns", async () => {
+  const { s, advance, restart } = fake();
+  await s.join("alice", "one");
+  await s.join("bob", "two");
+  for (let i = 0; i < 20; i++) await s.relay("one", send(`w${i}`), "withdraw");
+  expect(await restart().capacity("one")).toBe(false);
+  expect(await s.capacity("two")).toBe(true);
+  await expect(s.relay("one", send("denied"))).rejects.toThrow("limit");
+  await s.relay("one", send("back"), "rejoin");
+  for (let i = 20; i < 400; i++) {
+    if (i % 120 === 0) {
+      expect(await s.capacity("new")).toBe(false);
+      advance(hour);
+    }
+    await s.relay(String(i), send(`w${i}`));
+  }
+  advance(hour);
+  expect(await s.capacity("new")).toBe(false);
+  advance(20 * hour);
+  expect(await s.capacity("new")).toBe(true);
 });

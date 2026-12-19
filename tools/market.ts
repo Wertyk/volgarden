@@ -21,7 +21,7 @@ async function main() {
   const admin = await loadAdmin(env.KEYS_DIR);
   const c = await createConfig({
     admin: admin.address,
-    feed: address(env.FEED ?? "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"),
+    feed: env.FEED ? address(env.FEED) : undefined,
     program: env.PROGRAM ? address(env.PROGRAM) : undefined,
     baseRpc: env.BASE_RPC,
     baseWs: env.BASE_WS,

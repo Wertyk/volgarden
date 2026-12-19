@@ -49,6 +49,21 @@ def replay(events, market=None):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_opening_requires_recent_tick_even_with_fresh_publication(self):
+        for age in (-1, 2):
+            events = recording()
+            events[0]["last_tick_at"] = events[0]["at"] - age
+            with self.assertRaisesRegex(v.Failure, "opening tick"):
+                replay(events)
+
+    def test_legacy_opening_discloses_missing_observation_time(self):
+        events = recording()
+        original = base64.b64decode(REC["opening"])[:-8]
+        prior = v.decode(base64.b64encode(original))
+        events[0] = dict(prior, slot=1, signature="1", network_fee=0)
+        proof = replay(events)
+        self.assertIn("Legacy opening without a recorded observation time", proof["trust"])
+
     def test_checkpoints_reserves_and_dust(self):
         proof = replay(recording())
         self.assertEqual(proof["status"], "verified")
@@ -254,6 +269,8 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(rpc.transactions(rows), [tx("a"), tx("b")])
                 self.assertEqual(rpc.transactions(rows), [tx("a"), tx("b")])
                 self.assertEqual(send.call_count, 2)
+                for call in json.loads(send.call_args.args[0].data):
+                    self.assertEqual(call["params"][1]["maxSupportedTransactionVersion"], 1)
             finally:
                 rpc.db.close()
 

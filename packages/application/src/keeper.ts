@@ -1,63 +1,125 @@
-import { BELL_RETRY, max, SEASON_SECONDS, settlementDeadline } from "@volgarden/domain";
-import { type Game, type Log, type Snapshot, seconds } from "./ports";
+import { BELL_RETRY, SEASON_SECONDS, settlementDeadline } from "@volgarden/domain";
+import { ChainTime, type Game, type Log, type Snapshot } from "./ports";
+
+class Backoff {
+  private retryAt = 0;
+  private delay = 1000;
+  ready(now: number) {
+    return now >= this.retryAt;
+  }
+  fail(now: number) {
+    this.retryAt = now + this.delay;
+    this.delay = Math.min(this.delay * 2, 30000);
+  }
+  reset() {
+    this.delay = 1000;
+    this.retryAt = 0;
+  }
+}
 
 export class RunKeeper {
   private busy = false;
-  private retryAt = 0;
-  private delay = 1000;
+  private latest!: Snapshot;
+  private readonly time = new ChainTime();
+  private readonly repair = new Backoff();
+  private readonly harvest = new Backoff();
+  private bell = new Backoff();
+  private lastBell?: string;
   constructor(private readonly game: Game & { log: Log }) {}
   async step(snapshot: Snapshot) {
-    const { clock, log } = this.game;
+    // Subscription deliveries can race a pending transaction or player scan.
+    if (!this.latest || snapshot.slot >= this.latest.slot) {
+      this.latest = snapshot;
+      this.time.now(snapshot.market, this.game.clock);
+    }
     if (this.busy) return "busy";
-    if (clock.nowMs() < this.retryAt) return "backoff";
     this.busy = true;
     try {
-      const decision = await this.act(snapshot);
-      this.delay = 1000;
-      return decision;
-    } catch {
-      this.retryAt = clock.nowMs() + this.delay;
-      this.delay = Math.min(this.delay * 2, 30000);
-      log.warn("Keeper action failed. Retrying after a pause.");
-      return "error";
+      return await this.act();
     } finally {
       this.busy = false;
     }
   }
-  private async act({ market: m, slot }: Snapshot) {
-    const { actions, store, clock } = this.game;
-    const now = max(seconds(clock), m.lastAt);
-    if (m.phase !== "idle" && now >= settlementDeadline(m)) {
-      await actions.voidSeason();
-      return "void";
+  private urgent(): "ring" | "retry" | "void" | undefined {
+    const m = this.latest.market;
+    const now = this.time.now(m, this.game.clock);
+    if (m.phase !== "idle" && now >= settlementDeadline(m)) return "void";
+    if (m.phase === "live" && now - m.openedAt >= SEASON_SECONDS) return "ring";
+    if (m.phase === "drawing" && now - m.bellRequestedAt >= BELL_RETRY) return "retry";
+  }
+  private async settle(action: "ring" | "retry" | "void") {
+    const { clock, actions, log } = this.game;
+    const m = this.latest.market;
+    const key = `${m.seasonId}:${action}:${m.bellRequestedAt}`;
+    if (key !== this.lastBell) this.bell = new Backoff();
+    this.lastBell = key;
+    if (!this.bell.ready(clock.nowMs())) return "backoff";
+    try {
+      if (action === "void") await actions.voidSeason();
+      else await actions.ringBell();
+      this.bell.reset();
+      return action;
+    } catch {
+      this.bell.fail(clock.nowMs());
+      log.warn("Settlement failed. Retrying after a pause.");
+      return "error";
     }
-    if (m.phase === "live" && now - m.openedAt >= SEASON_SECONDS) {
-      await actions.ringBell();
-      return "ring";
-    }
-    if (m.phase === "drawing" && now - m.bellRequestedAt >= BELL_RETRY) {
-      await actions.ringBell();
-      return "retry";
-    }
-    if (!m.crank || slot - m.lastTickSlot >= 100n) {
-      await actions.repairCrank();
-      return "repair";
-    }
-    const settled = new Set(m.results.filter((r) => r.openPositions > 0).map((r) => r.seasonId));
-    if (!settled.size) return "idle";
-    const players = await store.openPositions();
-    let failed = false;
-    let harvested = false;
-    for (const player of players) {
-      if (!settled.has(player.seasonId)) continue;
-      try {
-        await actions.harvest(player.owner);
-        harvested = true;
-      } catch {
-        failed = true;
+  }
+  private async act() {
+    const { actions, clock, log, store } = this.game;
+    let urgent = this.urgent();
+    if (urgent) return this.settle(urgent);
+    const { market, slot } = this.latest;
+    let repaired = false;
+    if (!market.crank || slot - market.lastTickSlot >= 100n) {
+      if (this.repair.ready(clock.nowMs())) {
+        try {
+          await actions.repairCrank();
+          this.repair.reset();
+          repaired = true;
+        } catch {
+          this.repair.fail(clock.nowMs());
+          log.warn("Crank repair failed. Retrying after a pause.");
+        }
+        urgent = this.urgent();
+        if (urgent) return this.settle(urgent);
       }
+    } else this.repair.reset();
+    if (!this.latest.market.results.some((r) => r.openPositions > 0))
+      return repaired ? "repair" : "idle";
+    if (!this.harvest.ready(clock.nowMs())) return "backoff";
+    let count = 0;
+    let failed = false;
+    try {
+      const players = await store.openPositions();
+      for (const player of players) {
+        urgent = this.urgent();
+        if (urgent) return this.settle(urgent);
+        if (count >= 4) break;
+        if (
+          !this.latest.market.results.some(
+            (r) => r.seasonId === player.seasonId && r.openPositions > 0,
+          )
+        )
+          continue;
+        count++;
+        try {
+          await actions.harvest(player.owner);
+        } catch {
+          failed = true;
+        }
+      }
+    } catch {
+      failed = true;
     }
-    if (failed) throw Error("Harvest failed");
-    return harvested ? "harvest" : "idle";
+    urgent = this.urgent();
+    if (urgent) return this.settle(urgent);
+    if (failed) {
+      this.harvest.fail(clock.nowMs());
+      log.warn("Harvest failed. Retrying after a pause.");
+      return "error";
+    }
+    this.harvest.reset();
+    return count ? "harvest" : repaired ? "repair" : "idle";
   }
 }

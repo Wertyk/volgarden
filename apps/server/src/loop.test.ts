@@ -14,7 +14,7 @@ import { MarketLoop, shutdown } from "./loop";
 afterEach(() => vi.useRealTimers());
 function chain() {
   let now = 220n;
-  let state: MarketView = { ...market };
+  let state: MarketView = { ...market, lastAt: now };
   let slot = 1000n;
   let fault = () => {};
   let callback = true;
@@ -110,6 +110,7 @@ function chain() {
     },
     advance: (seconds: bigint) => {
       now += seconds;
+      state = { ...state, lastAt: now };
     },
     fail: (fn: () => void) => {
       fault = fn;
@@ -326,4 +327,28 @@ it("reports a new settlement once across repeated snapshots and keeps the failed
     { event: "season_settled", season_id: "1", storm_ppm: 500000, void: true, void_reason: 2 },
     { event: "step_failed", action: "step", season_id: "1", reason: "timeout" },
   ]);
+});
+
+it("keeps the socket state when a same-slot poll arrives late", async () => {
+  const pending = Promise.withResolvers<Snapshot>();
+  let push: (s: Snapshot) => void = () => {};
+  const step = vi.fn(async () => {});
+  const loop = new MarketLoop(
+    {
+      subscribe: (fn) => {
+        push = fn;
+        return () => {};
+      },
+      snapshot: () => pending.promise,
+    },
+    step,
+    vi.fn(),
+  );
+  loop.start();
+  push({ market: { ...market, seasonId: 2n }, slot: 10n });
+  pending.resolve({ market, slot: 10n });
+  await pending.promise;
+  await loop.stop();
+  expect(loop.seasonId).toBe(2n);
+  expect(step).toHaveBeenCalledOnce();
 });

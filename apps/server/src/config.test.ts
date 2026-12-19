@@ -40,7 +40,7 @@ it("reports only field names for invalid secrets, addresses, RPC origins and lim
     BOT_SEED: "invalid",
     SPONSOR_KEY: `${env.SPONSOR_KEY}!`,
     MARKET_ADMIN: env.FEED,
-    FEED: "",
+    FEED: "invalid",
     BASE_RPC: "https://user:password@example.org",
     ER_WS: "http://example.org",
     ER_RPC: "bad",
@@ -108,4 +108,11 @@ it("keeps all three secrets out of public configuration, response headers, error
   ).toBe(false);
   await service.stop();
   service.dispose();
+});
+
+it("defaults to SOL/USD and independent exit quotas", async () => {
+  const { config, limits } = await loadConfig({ ...(await environment()), FEED: undefined });
+  expect(config.feed).toEqual("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu");
+  for (const quota of [limits.withdraw, limits.rejoin])
+    expect(quota).toEqual({ ip: 20, hour: 120, day: 400 });
 });

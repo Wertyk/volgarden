@@ -3,6 +3,7 @@ import {
   type Bot,
   Breeze,
   Contrarian,
+  grantCoversOrder,
   Meteorologist,
   Momentum,
   minimumBalance,
@@ -28,6 +29,8 @@ export class RunGarden {
   private readonly keeper: RunKeeper;
   private readonly bots: RunBots;
   private retired: { name: string; owner: string }[] = [];
+  private recovered = false;
+  private warned = false;
   private count = 0;
   private refreshAt = 0;
   private refreshing = false;
@@ -69,6 +72,20 @@ export class RunGarden {
     if (this.game.clock.nowMs() >= this.refreshAt) {
       this.refreshing = true;
       try {
+        if (!this.recovered) {
+          await this.recover();
+          if (!this.recovered) return;
+        }
+        if (!grantCoversOrder(snapshot.market)) {
+          if (!this.warned)
+            this.game.log.warn("A fresh bot grant cannot afford the minimum order.", {
+              action: "join",
+              seasonId: snapshot.market.seasonId,
+              error: new GameError("BotGrantTooSmall"),
+            });
+          this.warned = true;
+          return;
+        }
         for (const bot of this.roster) {
           if (!this.count) break;
           try {
@@ -87,6 +104,7 @@ export class RunGarden {
       }
       return;
     }
+    if (!this.recovered) return;
     const trade = await this.bots.step(snapshot.market, this.count);
     if (trade && !trade.ok) {
       this.game.log.warn("Bot trade refused.", {
@@ -96,9 +114,28 @@ export class RunGarden {
       });
     }
   }
+  private replace(bot: Resident, owner: string) {
+    this.retired.push({ name: bot.name, owner: bot.owner });
+    bot.generation++;
+    bot.owner = owner;
+    this.bots.replace(this.roster);
+    this.game.changed();
+  }
+  // An older generation can regain a usable balance after a harvest. Only
+  // the first missing PDA marks the end of the sequence after a restart.
+  private async recover() {
+    for (const bot of this.roster) {
+      if (!this.count) return;
+      if ((await this.game.store.locate(bot.owner)).where === "missing") continue;
+      while (this.count) {
+        const next = await this.game.derive(bot.name, bot.generation + 1);
+        if ((await this.game.store.locate(next)).where === "missing") break;
+        this.replace(bot, next);
+      }
+    }
+    this.recovered = this.count > 0;
+  }
   private async ensure(bot: Resident, m: MarketView) {
-    // Walk the same sequence on every cold start. A position may still pay
-    // out, so its owner stays active until the keeper has harvested it.
     while (this.count) {
       const location = await this.game.store.locate(bot.owner);
       if (!this.count) return;
@@ -122,11 +159,7 @@ export class RunGarden {
         return;
       const generation = bot.generation + 1;
       const owner = await this.game.derive(bot.name, generation);
-      this.retired.push({ name: bot.name, owner: bot.owner });
-      bot.generation = generation;
-      bot.owner = owner;
-      this.bots.replace(this.roster);
-      this.game.changed();
+      this.replace(bot, owner);
     }
   }
 }

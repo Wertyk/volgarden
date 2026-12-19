@@ -9,13 +9,14 @@ import {
   phaseAt,
   quoteBuy,
   quoteSell,
+  SHARE,
   type Side,
   sqrt,
   stormPricePpm,
   TRADE_SECONDS,
 } from "@volgarden/domain";
 import { type Intent, PlaceTrade } from "./player";
-import { type Game, type Log, type Random, seconds } from "./ports";
+import { ChainTime, type Game, type Log, type Random } from "./ports";
 
 export type Strategy = (market: MarketView, me: PlayerView, random: Random) => Intent | null;
 const pick = (random: Random): Side => (random.next() < 0.5 ? "storm" : "calm");
@@ -29,6 +30,10 @@ const minimum = (pool: bigint) => max(MIN_TRADE, (pool + 99n) / 100n);
 
 // The reserve product starts at seed squared and only grows by rounding.
 const seedCeiling = (m: MarketView) => min(m.config.seedMax, sqrt(m.stormReserve * m.calmReserve));
+
+export function grantCoversOrder(m: MarketView) {
+  return 1000n * SHARE >= minimum(poolSize(m));
+}
 
 export function minimumBalance(m: MarketView) {
   // Keep a resident that can still afford the first order of a new season.
@@ -135,6 +140,7 @@ function budget(m: MarketView, players: PlayerView[], owners: Set<string>) {
 }
 
 export class RunBots {
+  private readonly time = new ChainTime();
   private idleSince?: number;
   private nextAt = 0;
   private busy = false;
@@ -165,6 +171,7 @@ export class RunBots {
     return !!this.previous && !!this.allowed?.(this.previous);
   }
   observe(m: MarketView) {
+    this.time.now(m, this.game.clock);
     const previous = this.previous;
     if (previous === m) return;
     this.previous = m;
@@ -185,7 +192,7 @@ export class RunBots {
     this.observe(m);
     const { clock, random, store, log } = this.game;
     const now = clock.nowMs();
-    const phase = phaseAt(m, seconds(clock)).phase;
+    const phase = phaseAt(m, this.time.now(m, clock)).phase;
     if (visitors <= 0) this.stop();
     if (visitors <= 0 || phase !== "idle") this.idleSince = undefined;
     if (!this.bots.length || visitors <= 0 || this.busy) return;
@@ -221,12 +228,12 @@ export class RunBots {
           this.session === session &&
           this.idleSince === idleSince &&
           fresh.seasonId === m.seasonId &&
-          phaseAt(fresh, seconds(clock)).phase === phase &&
+          phaseAt(fresh, this.time.now(fresh, clock)).phase === phase &&
           poolSize(fresh) === pool &&
           fresh.stormReserve === m.stormReserve &&
           fresh.calmReserve === m.calmReserve &&
           clock.nowMs() >= this.quietUntil[intent.side];
-        return await new PlaceTrade(this.game).run(
+        return await new PlaceTrade(this.game, this.time).run(
           me.owner,
           { ...intent, amount },
           10000n,

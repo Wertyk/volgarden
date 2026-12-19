@@ -88,6 +88,7 @@ pub fn trade(ctx: Context<Trade>, side: u8, input: u64, min_out: u64, buy: bool)
             at: s.last_at,
             opened_at: s.opened_at,
             published_at: s.published_at,
+            last_tick_at: s.meter.last_tick_at,
             measured_seconds: s.meter.measured_seconds,
             rate_window: s.config.rate_window,
             previous_price: s.meter.prev_price,

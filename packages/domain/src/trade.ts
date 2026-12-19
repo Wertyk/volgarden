@@ -145,7 +145,12 @@ export function quoteBuy(
   }
   if (m.phase === "idle") {
     if (m.meter.samples === 0n || m.meter.prevPrice <= 0n) return fail("NoPrice");
-    if (!isFresh(now, m.meter.publishedAt)) return fail("StalePrice");
+    if (
+      now < m.meter.lastTickAt ||
+      now - m.meter.lastTickAt > 1n ||
+      !isFresh(now, m.meter.publishedAt)
+    )
+      return fail("StalePrice");
     const meter = openingMeter(m, now);
     if (meter.measuredSeconds < WARMUP_SECONDS) return fail("WarmingUp");
     const seed = min(m.config.seedMax, treasury / 10n);

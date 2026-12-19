@@ -15,6 +15,7 @@ import {
 export const DELEGATION_PROGRAM_ID = address("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
 
 export const VALIDATOR = address("MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e");
+export const SOL_USD = address("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu");
 export const WIF = address("Cy6KSY9DCcJ5HiKL3H4ir6XiSC1PczCCJj7LEe9Y8A7x");
 export const HYDRA = address("eHyd5BU8QffvHi4GnXwxrK4WpS7pM2x9UGKHBWii7mf");
 

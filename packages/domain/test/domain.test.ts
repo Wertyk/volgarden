@@ -78,6 +78,7 @@ it.each(vectors)("Rust $kind %#", ({ kind, input, expected }) => {
           strike: read("k"),
           coveredSeconds: Number(read("covered_seconds")),
           openPositions: Number(read("open_positions")),
+          filled: 120,
           checkpoints: Array.from({ length: 120 }, (_, i) => ({
             price: 1n,
             sumSq: BigInt(input.sum_sq_90_to_119?.[i - 90] ?? 0),
@@ -231,7 +232,7 @@ it("handles the clock boundaries, drift, price, rates and forecast", () => {
 it("stages automatic harvest before opening, checks overflows and rejects stale prices", () => {
   const m = { ...market, phase: "idle" as const, results: [result] };
   const p = { ...player, seasonId: 1n, storm: 1000000n, balance: 0n };
-  expect(quoteBuy(m, p, 105n, "storm", 500000n)).toMatchObject({ ok: true, harvested: 500000n });
+  expect(quoteBuy(m, p, 101n, "storm", 500000n)).toMatchObject({ ok: true, harvested: 500000n });
   expect(quoteBuy(m, p, 106n, "storm", 500000n)).toEqual({ ok: false, error: "StalePrice" });
   expect(
     quoteBuy({ ...market, collateral: 2n ** 64n - 1n }, player, 101n, "storm", 500000n),
@@ -298,14 +299,24 @@ it("uses the opening deadline even for a delayed draw", () => {
   }
 });
 
-it("previews the same strike on either side of an unchanged tick after a gap", () => {
-  const meter = { ...market.meter, secondSum: 300000000000n };
-  const m = { ...market, phase: "idle" as const, meter };
-  const ticked = samplePrice(meter, 105n, meter.prevPrice, 600);
-  expect(quoteBuy(m, player, 105n, "calm", 10000n)).toEqual(
-    quoteBuy({ ...m, meter: ticked }, player, 105n, "calm", 10000n),
-  );
-  expect(samplePrice(openingMeter(m, 105n), 105n, meter.prevPrice, 600)).toEqual(ticked);
+it("requires a fresh observation after a gap before accepting a changed price", () => {
+  const m = { ...market, phase: "idle" as const };
+  const tick = samplePrice(m.meter, 105n, 10100n, 600);
+  expect(quoteBuy(m, player, 105n, "calm", 10000n)).toEqual({ ok: false, error: "StalePrice" });
+  const q = quoteBuy({ ...m, meter: tick }, player, 105n, "calm", 10000n);
+  expect(q.ok).toBe(true);
+  expect(
+    quoteBuy({ ...m, meter: samplePrice(tick, 105n, 10200n, 600) }, player, 105n, "calm", 10000n),
+  ).toEqual(q);
+});
+it("forward fills the last observed checkpoint through the drawn second", () => {
+  const checkpoints = Array.from({ length: 120 }, (_, i) => ({
+    price: 1n,
+    sumSq: i === 99 ? 120000n : 0n,
+  }));
+  const m = { ...market, coveredSeconds: 100, filled: 100, checkpoints };
+  expect(settlement(m, 29n)).toMatchObject({ bell: 119, rate: 1000n });
+  expect(settlement({ ...m, checkpoints: checkpoints.slice(0, 100) }, 29n).rate).toBe(1000n);
 });
 
 it("keeps the accepted publication and pending sum when a tick is stale", () => {

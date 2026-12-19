@@ -13,14 +13,6 @@ impl Meter {
         }
     }
 
-    /// The observed second has already been closed. Preview missing seconds
-    /// at the last known price. Only a real tick can determine their return,
-    /// so leave the stored meter ready to impute the full gap exactly once.
-    pub(crate) fn opening_rate(mut self, now: i64, window: u32) -> u64 {
-        self.impute_gap(elapsed(now, self.last_tick_at), 0, window);
-        self.rate
-    }
-
     fn sample(&mut self, now: i64, price: i64, window: u32, closed: bool) -> MarketResult<u64> {
         let mut square = 0;
         if self.samples != 0 {

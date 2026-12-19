@@ -2,6 +2,7 @@ export * from "./accounts";
 export * from "./actions";
 export * from "./addresses";
 export * from "./config";
+export * from "./destination";
 export * from "./events";
 export * from "./feed";
 export * from "./generated";

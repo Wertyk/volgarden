@@ -169,3 +169,12 @@ it("builds base setup and atomic crank recovery against the current sequence", a
   expect(getTransactionEncoder().encode(tx).length).toBeLessThanOrEqual(1232);
   expect(await runCommand("audit", ctx)).toMatchObject({ difference: 0n, vault: 1000000000n });
 });
+
+it("documents the CLI defaults, commit race and shared bot budget", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  expect(readme).toContain("keeper.json");
+  expect(readme).toContain("SOL/USD");
+  expect(readme).toContain("60% of the opening seed");
+  expect(readme).toMatch(/concurrent.*commits/i);
+});

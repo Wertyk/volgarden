@@ -15,6 +15,7 @@ pub struct SeasonOpened {
     pub seed: u64,
     pub strike_mul_ppm: u64,
     pub fee_ppm: u32,
+    pub last_tick_at: i64,
 }
 
 #[event]

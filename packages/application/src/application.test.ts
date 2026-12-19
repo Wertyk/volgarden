@@ -203,27 +203,33 @@ it("rings once, waits 15 seconds, voids relative to opening and repairs a silent
   expect(f.actions.ringBell).toHaveBeenCalledOnce();
   const drawing = {
     ...s,
-    market: { ...market, phase: "drawing" as const, bellRequestedAt: 220n },
+    market: { ...market, lastAt: 234n, phase: "drawing" as const, bellRequestedAt: 220n },
   };
   f.advance(14999);
   expect(await k.step(drawing)).toBe("idle");
   f.advance(1);
-  expect(await new RunKeeper(f).step(drawing)).toBe("retry");
+  expect(
+    await new RunKeeper(f).step({ ...drawing, market: { ...drawing.market, lastAt: 235n } }),
+  ).toBe("retry");
   f.advance(585000);
-  expect(await k.step({ ...drawing, market: { ...drawing.market, bellRequestedAt: 819n } })).toBe(
-    "void",
-  );
+  expect(
+    await k.step({
+      ...drawing,
+      market: { ...drawing.market, lastAt: 820n, bellRequestedAt: 819n },
+    }),
+  ).toBe("void");
   expect(await k.step({ ...s, market: { ...market, phase: "idle" }, slot: 1100n })).toBe("repair");
   expect(f.actions.repairCrank).toHaveBeenCalledOnce();
 });
 it("voids a live season without any successful request at the same deadline", async () => {
   const f = fake();
   const k = new RunKeeper(f);
+  await k.step({ market, slot: 1000n });
   f.advance(719000);
   expect(await k.step({ market, slot: 1000n })).toBe("ring");
   expect(await k.step({ market: { ...market, lastAt: 820n }, slot: 1000n })).toBe("void");
   f.advance(1000);
-  expect(await k.step({ market, slot: 1000n })).toBe("void");
+  expect(await k.step({ market: { ...market, lastAt: 820n }, slot: 1000n })).toBe("void");
   expect(f.actions.ringBell).toHaveBeenCalledOnce();
 });
 it("harvests prior seasons only, backs off after a failure", async () => {
@@ -268,8 +274,8 @@ it("bots require visitors, an idle delay and cooldown, and share a season cap", 
   const idle = {
     ...market,
     phase: "idle" as const,
-    lastAt: 114n,
-    meter: { ...market.meter, lastTickAt: 114n, publishedAt: 114n },
+    lastAt: 110n,
+    meter: { ...market.meter, lastTickAt: 110n, publishedAt: 110n },
   };
   const bots = new RunBots({ ...f, random }, [
     { owner: "alice", strategy: Breeze },
@@ -282,6 +288,7 @@ it("bots require visitors, an idle delay and cooldown, and share a season cap", 
   await bots.step(idle, 1);
   expect(f.actions.buy).not.toHaveBeenCalled();
   f.advance(4000);
+  idle.lastAt = idle.meter.lastTickAt = idle.meter.publishedAt = 114n;
   await bots.step(idle, 1);
   await bots.step(idle, 1);
   expect(f.actions.buy).toHaveBeenCalledOnce();
@@ -422,7 +429,8 @@ it("derives replacements from chain balances, keeps unharvested bots and joins o
 it("trades smaller, cancels on disconnect and prioritizes overdue harvest on wake", async () => {
   const f = fake();
   const me = { ...player, owner: "Breeze-0", balance: 55n * SHARE };
-  f.store.locate = async (owner) => ({ where: "rollup", player: { ...me, owner } });
+  f.store.locate = async (owner) =>
+    owner.endsWith("-1") ? { where: "missing" } : { where: "rollup", player: { ...me, owner } };
   f.store.leaderboard = async () => [me];
   f.store.openPositions = async () => [{ ...me, seasonId: 1n, storm: 1n }];
   f.store.tradeState = async () => ({ market, player: me });
@@ -593,13 +601,14 @@ it("rechecks the bot at broadcast when a human trades during signing", async () 
   const q = quoteBuy(market, player, 100n, "storm", SHARE);
   if (!q.ok) throw Error(q.error);
   const me = { ...player, owner: "Breeze" };
-  f.store.locate = async (owner) => ({ where: "rollup", player: { ...me, owner } });
+  f.store.locate = async (owner) =>
+    owner.endsWith("-1") ? { where: "missing" } : { where: "rollup", player: { ...me, owner } };
   f.store.leaderboard = async () => [me];
   f.store.tradeState = async () => ({ market, player: me });
   const garden = await RunGarden.create({
     ...f,
     random,
-    derive: async (name) => name,
+    derive: async (name, index) => (index ? `${name}-${index}` : name),
     join: vi.fn(),
     changed: vi.fn(),
   });
@@ -615,4 +624,251 @@ it("rechecks the bot at broadcast when a human trades during signing", async () 
   await garden.step({ market, slot: 1000n });
   expect(allowed).toEqual([true, false]);
   expect(garden.canSendTrade()).toBe(false);
+});
+
+function cashFixture() {
+  const f = fake();
+  const request = { id: "A", owner: "alice", destination: "bob", amount: SHARE, rejoin: false };
+  let raw: string | undefined;
+  const journal = {
+    load: (): CashState | undefined =>
+      raw
+        ? JSON.parse(raw, (key, v) =>
+            ["amount", "balanceBeforeSend", "lastValidBlockHeight"].includes(key) ? BigInt(v) : v,
+          )
+        : undefined,
+    save: (state: CashState) => {
+      raw = JSON.stringify(state, (_, v) => (typeof v === "bigint" ? String(v) : v));
+    },
+  };
+  return { f, request, journal, tab: () => new CashOut(f, journal) };
+}
+it("rejects stale tab A after completing A then B, even as a new request", async () => {
+  const { f, request, journal, tab } = cashFixture();
+  f.at({ where: "base", player });
+  journal.save({ ...request, stage: "withdraw" });
+  const a = journal.load();
+  if (!a) throw Error("Missing withdrawal A");
+  const other = tab();
+  await tab().run(a);
+  await tab().run({ ...request, id: "B" });
+  await expect(other.run(a)).rejects.toThrow();
+  await expect(tab().start(request)).rejects.toThrow();
+  await expect(tab().resume({ ...request, id: "C" })).rejects.toThrow();
+  expect(f.actions.withdraw).toHaveBeenCalledTimes(2);
+});
+it("checks destination before exit and permits cancellation only before payment or after a definite refusal", async () => {
+  const { f, request, journal, tab } = cashFixture();
+  f.actions.validateDestination = vi.fn(async () => {
+    throw new GameError("destination");
+  });
+  await expect(tab().run(request)).rejects.toMatchObject({ code: "destination" });
+  expect(f.actions.exit).not.toHaveBeenCalled();
+  f.actions.validateDestination = vi.fn();
+  f.at({ where: "base", player });
+  f.actions.withdraw = async (_, __, ___, save) => {
+    await save({ signature: "proposal", lastValidBlockHeight: 10n });
+    throw new GameError("destination");
+  };
+  await expect(tab().run(request)).rejects.toMatchObject({ code: "destination" });
+  expect(journal.load()?.pending).toBeUndefined();
+  await tab().cancel(request.id);
+  expect(journal.load()).toMatchObject({ stage: "done", cancelled: true });
+  f.actions.rejoin = async () => f.at({ where: "rollup", player });
+  await new JoinGame(f).run(request.owner);
+  f.at({ where: "base", player });
+  f.actions.withdraw = async (_, __, ___, save) => {
+    await save({ signature: "unknown", lastValidBlockHeight: 10n });
+    throw Error("offline");
+  };
+  await expect(tab().start({ ...request, id: "corrected", destination: "carol" })).rejects.toThrow(
+    "offline",
+  );
+  await expect(tab().cancel("corrected")).rejects.toThrow();
+  expect(journal.load()?.pending?.signature).toBe("unknown");
+});
+it("stays before exit while delegation is pending, then exits from the rollup", async () => {
+  const { f, request, journal, tab } = cashFixture();
+  f.at({ where: "pending" });
+  await expect(tab().run(request)).rejects.toThrow(/timed out/);
+  expect(journal.load()?.stage).toBe("harvest");
+  f.at({ where: "rollup", player });
+  f.actions.exit = vi.fn(async () => f.at({ where: "base", player }));
+  await tab().resume(request);
+  expect(f.actions.exit).toHaveBeenCalledOnce();
+});
+it("protects the displayed absolute minimum even after a fresh quote", async () => {
+  const f = fake();
+  const request = { kind: "buy", side: "calm", amount: SHARE, minOut: 3n * SHARE } as const;
+  const trade = new PlaceTrade(f);
+  expect(await trade.run("alice", request, 10000n)).toMatchObject({
+    ok: false,
+    message: "The price moved. Check the new price.",
+  });
+  expect(f.actions.buy).not.toHaveBeenCalled();
+  await trade.run("alice", { ...request, minOut: SHARE }, 0n);
+  expect(f.actions.buy).toHaveBeenCalledWith("alice", "calm", SHARE, SHARE);
+});
+
+it.each([-10, 10])(
+  "uses chain time at the lock and bell with device offset %is",
+  async (offset) => {
+    const f = fake();
+    f.advance((89 + offset) * 1000);
+    const trade = new PlaceTrade(f);
+    const request = { kind: "buy", side: "calm", amount: SHARE } as const;
+    f.store.tradeState = async () => ({ market: { ...market, lastAt: 189n }, player });
+    expect((await trade.run("alice", request, 0n)).ok).toBe(true);
+    f.advance(1000);
+    expect(await trade.run("alice", request, 0n)).toMatchObject({
+      ok: false,
+      error: "TradingClosed",
+    });
+    f.advance(29000);
+    const k = new RunKeeper(f);
+    const s = { market: { ...market, lastAt: 219n }, slot: 1000n };
+    expect(await k.step(s)).toBe("idle");
+    f.advance(1000);
+    expect(await k.step(s)).toBe("ring");
+  },
+);
+it("checks for a new bell between harvests and sends at most four harvests", async () => {
+  const f = fake();
+  const keeper = new RunKeeper(f);
+  const s = { market: { ...market, seasonId: 2n, results: [result] }, slot: 1000n };
+  f.store.openPositions = async () =>
+    Array.from({ length: 9 }, (_, i) => ({ ...player, owner: String(i), seasonId: 1n, storm: 1n }));
+  await keeper.step(s);
+  expect(f.actions.harvest).toHaveBeenCalledTimes(4);
+  f.actions.harvest = vi.fn(async () => {
+    await keeper.step({ market: { ...s.market, lastAt: 220n }, slot: 1001n });
+  });
+  expect(await keeper.step(s)).toBe("ring");
+  expect(f.actions.harvest).toHaveBeenCalledOnce();
+  expect(f.actions.ringBell).toHaveBeenCalledOnce();
+});
+it("backs off a broken crank independently from harvests and bells", async () => {
+  const f = fake();
+  const k = new RunKeeper(f);
+  const s = { market: { ...market, seasonId: 2n, results: [result], crank: null }, slot: 1000n };
+  f.actions.repairCrank = vi.fn(async () => {
+    throw Error("broken");
+  });
+  f.store.openPositions = async () => [{ ...player, seasonId: 1n, storm: 1n }];
+  await k.step(s);
+  await k.step(s);
+  expect(f.actions.repairCrank).toHaveBeenCalledOnce();
+  expect(f.actions.harvest).toHaveBeenCalled();
+  expect(await k.step({ ...s, market: { ...s.market, lastAt: 220n } })).toBe("ring");
+});
+it("discovers all funded generations before trading and includes their gross spend", async () => {
+  const f = fake();
+  const me = { ...player, owner: "Breeze-2" };
+  const old = { ...player, owner: "Breeze-1", seasonId: 1n, invested: 1000n * SHARE };
+  f.store.locate = async (owner) =>
+    owner.endsWith("-3") ? { where: "missing" } : { where: "rollup", player: { ...player, owner } };
+  f.store.leaderboard = async () => [old, me];
+  f.store.tradeState = async () => ({ market, player: me });
+  const garden = await RunGarden.create({
+    ...f,
+    random,
+    derive: async (n, g) => `${n}-${g}`,
+    join: vi.fn(),
+    changed: vi.fn(),
+  });
+  garden.visitors(1);
+  const s = { market, slot: 1000n };
+  await garden.step(s);
+  expect(garden.labels()).toHaveLength(12);
+  expect(garden.labels()).toContainEqual({ name: "Breeze", owner: me.owner });
+  await garden.step(s);
+  expect(f.actions.buy).not.toHaveBeenCalled();
+});
+it("warns once and skips joins and replacements when a grant cannot buy a minimum order", async () => {
+  const f = fake();
+  f.store.locate = async (owner) =>
+    owner === "Breeze-0"
+      ? { where: "rollup", player: { ...player, balance: 0n } }
+      : { where: "missing" };
+  const join = vi.fn();
+  const garden = await RunGarden.create({
+    ...f,
+    random,
+    derive: async (n, g) => `${n}-${g}`,
+    join,
+    changed: vi.fn(),
+  });
+  garden.visitors(1);
+  const s = {
+    market: {
+      ...market,
+      phase: "idle" as const,
+      treasury: 2000000n * SHARE,
+      config: { ...market.config, seedMax: 200000n * SHARE },
+    },
+    slot: 1000n,
+  };
+  await garden.step(s);
+  f.advance(16000);
+  await garden.step(s);
+  expect(join).not.toHaveBeenCalled();
+  expect(garden.labels()).toHaveLength(4);
+  expect(f.log.warn).toHaveBeenCalledTimes(1);
+});
+
+it("checks minimum orders against current collateral even when the opening seed was smaller", async () => {
+  const f = fake();
+  f.at({ where: "missing" });
+  const join = vi.fn();
+  const garden = await RunGarden.create({
+    ...f,
+    random,
+    derive: async (name) => name,
+    join,
+    changed: vi.fn(),
+  });
+  garden.visitors(1);
+  await garden.step({ market: { ...market, collateral: 150000n * SHARE }, slot: 1000n });
+  expect(join).not.toHaveBeenCalled();
+  expect(f.log.warn).toHaveBeenCalledTimes(1);
+});
+it.each(["retry", "void"])("gives a fresh %s priority over a player scan", async (action) => {
+  const f = fake();
+  const k = new RunKeeper(f);
+  const s = { market: { ...market, seasonId: 2n, results: [result] }, slot: 1000n };
+  f.store.openPositions = async () => {
+    await k.step({
+      ...s,
+      market: {
+        ...s.market,
+        phase: "drawing",
+        bellRequestedAt: 220n,
+        lastAt: action === "retry" ? 235n : 820n,
+      },
+    });
+    return [{ ...player, seasonId: 1n, storm: 1n }];
+  };
+  expect(await k.step(s)).toBe(action);
+  expect(f.actions.harvest).not.toHaveBeenCalled();
+});
+it("checks the displayed sale minimum and preserves the slippage refusal code", async () => {
+  const f = fake();
+  const buy = quoteBuy(market, player, 100n, "calm", SHARE);
+  if (!buy.ok) throw Error(buy.error);
+  f.store.tradeState = async () => ({
+    market: { ...market, ...buy, openPositions: 1 },
+    player: { ...player, calm: buy.out, seasonId: 1n },
+  });
+  expect(
+    await new PlaceTrade(f).run(
+      "alice",
+      { kind: "sell", amount: buy.out, side: "calm", minOut: SHARE },
+      10000n,
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: "Slippage",
+    message: "The price moved. Check the new price.",
+  });
+  expect(f.actions.sell).not.toHaveBeenCalled();
 });

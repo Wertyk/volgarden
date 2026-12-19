@@ -13,7 +13,7 @@ import {
   type RpcTransport,
   SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
 } from "@solana/kit";
-import { WIF } from "./addresses";
+import { SOL_USD } from "./addresses";
 import {
   findAuthorityPda,
   findMarketPda,
@@ -49,7 +49,7 @@ export interface Network {
 }
 export async function createConfig({
   admin,
-  feed = WIF,
+  feed = SOL_USD,
   program = VOLGARDEN_PROGRAM_ADDRESS,
   baseRpc = defaultBase,
   baseWs = baseRpc.replace(/^http/, "ws"),

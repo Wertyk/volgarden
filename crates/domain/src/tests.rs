@@ -173,6 +173,7 @@ fn strike_bounds_and_seed_cap() {
         let (mut m, mut p) = fresh();
         m.treasury = 20 * SEED_MAX;
         m.meter.rate = rate;
+        m.record_tick(4, 100).unwrap();
         m.buy(&mut p, 5, Storm, SHARE, 0).unwrap();
         assert_eq!(m.k, k);
         // min(5000, 100000/10) DEW + 0.99 DEW
@@ -345,6 +346,7 @@ fn every_timed_entry_point_clamps_backwards_time() {
     let (mut m, mut p) = fresh();
     check_clock(m, p, |m, p, t| m.quote_buy(p, t, Storm, SHARE));
     check_clock(m, p, |m, p, t| m.buy(p, t, Storm, SHARE, 0));
+    m.record_tick(4, 100).unwrap();
     m.buy(&mut p, 5, Storm, SHARE, 0).unwrap();
     check_clock(m, p, |m, _, t| m.record_tick(t, 101));
     m.record_tick(-3600, 101).unwrap();
@@ -706,29 +708,25 @@ fn publication_is_checked_at_tick_and_open() {
 }
 
 #[test]
-fn unchanged_opening_tick_after_a_gap_gives_the_same_strike() {
+fn opening_waits_for_a_changed_tick_after_a_gap() {
     let (mut base, p) = fresh();
     base.record_price(0, 101, 2).unwrap();
     for now in 2..=7 {
-        let (mut before, mut after) = (base, base);
-        let (mut a, mut b) = (p, p);
-        before.record_tick(now, 101).unwrap();
-        before.buy(&mut a, now, Storm, SHARE, 0).unwrap();
-        let q = after.quote_buy(&b, now, Storm, SHARE).unwrap();
-        after.buy(&mut b, now, Storm, SHARE, 0).unwrap();
-        assert_eq!(q.k, before.k);
-        assert_eq!(after.k, before.k);
-        after.record_tick(now, 101).unwrap();
-        assert_eq!(after.meter, before.meter);
-
-        // A subsequent move must still be spread over the real observation gap.
-        let mut delayed = base;
-        let mut c = p;
-        delayed.buy(&mut c, now, Storm, SHARE, 0).unwrap();
-        delayed.record_tick(now + 1, 102).unwrap();
-        let mut uninterrupted = base;
-        uninterrupted.record_tick(now + 1, 102).unwrap();
-        assert_eq!(delayed.meter, uninterrupted.meter);
+        let (mut m, mut buyer) = (base, p);
+        assert_eq!(m.quote_buy(&buyer, now, Storm, SHARE), Err(StalePrice));
+        assert_eq!(m.buy(&mut buyer, now, Storm, SHARE, 0), Err(StalePrice));
+        assert_eq!((m, buyer), (base, p));
+        m.record_tick(now, 102).unwrap();
+        let q = m.quote_buy(&buyer, now, Storm, SHARE).unwrap();
+        assert_eq!(q.rate, m.meter.rate);
+        let mut after = m;
+        m.record_tick(now, 103).unwrap();
+        m.buy(&mut buyer, now, Storm, SHARE, 0).unwrap();
+        let mut other = p;
+        after.buy(&mut other, now, Storm, SHARE, 0).unwrap();
+        after.record_tick(now, 103).unwrap();
+        assert_eq!((m.k, m.meter), (after.k, after.meter));
+        assert_eq!(q.k, m.k);
     }
 }
 

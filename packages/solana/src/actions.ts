@@ -11,13 +11,8 @@ import type { BeforeSend, GameActions, Pending, TxStatus } from "@volgarden/appl
 import type { Side } from "@volgarden/domain";
 import { fetchAccount, readMarket } from "./accounts";
 import { crankAddress } from "./addresses";
-import {
-  type Clients,
-  type GardenConfig,
-  SYSTEM_PROGRAM,
-  TOKEN_PROGRAM,
-  tokenAccount,
-} from "./config";
+import { type Clients, type GardenConfig, SYSTEM_PROGRAM } from "./config";
+import { resolveDestination } from "./destination";
 import { decodeEvents } from "./events";
 import {
   findBufferPlayerPda,
@@ -175,14 +170,29 @@ export class SolanaGameActions implements GameActions {
       save,
     );
   }
-  async withdraw(id: string, to: string, amount: bigint, save: BeforeSend) {
+  private destination(to: string) {
+    return resolveDestination(
+      this.c,
+      this.clients.base,
+      to,
+      this.signers.sponsored?.sponsor ?? this.signers.sponsor?.address,
+    );
+  }
+  async validateDestination(to: string) {
+    await this.destination(to);
+  }
+  async withdraw(
+    id: string,
+    to: string,
+    amount: bigint,
+    save: BeforeSend,
+    usedBlockhashes: readonly string[] = [],
+  ) {
     const owner = this.owner(id);
-    const target = address(to);
-    const { value } = await fetchAccount(this.clients.base, target);
-    const existing = value?.owner === TOKEN_PROGRAM;
+    const { target, destination, existing } = await this.destination(to);
     const relay = this.signers.sponsored;
     if (relay) {
-      const lifetime = await this.senders.base.warm();
+      const lifetime = await this.senders.base.withdrawalLifetime(usedBlockhashes);
       const packet = await buildWithdraw(
         this.c,
         owner,
@@ -202,13 +212,13 @@ export class SolanaGameActions implements GameActions {
       const { lastValidBlockHeight } = lifetime;
       await save({
         signature: `sponsored:${player}:${getBase58Decoder().decode(sig)}`,
-        lastValidBlockHeight,
+        ...lifetime,
       });
       const signature = await relay.send("withdraw", packet);
       await save({ signature, lastValidBlockHeight });
       return;
     }
-    const destination = existing ? target : await tokenAccount(target, this.c.mint);
+
     const ix = await getWithdrawInstructionAsync(
       { owner, market: this.c.market, amount, destination },
       this.options,
@@ -216,7 +226,7 @@ export class SolanaGameActions implements GameActions {
     const instructions = existing
       ? [ix]
       : [createAta(this.sponsor.address, destination, target, this.c.mint), ix];
-    await this.senders.base.send(this.sponsor, instructions, save);
+    await this.senders.base.send(this.sponsor, instructions, save, usedBlockhashes);
   }
   status(layer: keyof Clients, tx: Pending) {
     if (layer === "base" && tx.signature.startsWith("sponsored:")) return this.sponsoredStatus(tx);
@@ -234,7 +244,7 @@ export class SolanaGameActions implements GameActions {
         .getTransaction(row.signature, {
           commitment: "confirmed",
           encoding: "json",
-          maxSupportedTransactionVersion: 0,
+          maxSupportedTransactionVersion: 1,
         })
         .send(options);
       if (entry?.transaction.signatures[1] === ownerSignature && entry.meta)

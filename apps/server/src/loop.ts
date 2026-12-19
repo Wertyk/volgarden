@@ -6,6 +6,7 @@ export class MarketLoop {
   private unsubscribe?: () => void;
   private stopped = false;
   private polling = false;
+  private lastSocketSlot = -1n;
   private received = -Infinity;
   private latest?: Snapshot;
   private lastSettled?: bigint;
@@ -28,15 +29,17 @@ export class MarketLoop {
     if (this.polling || Date.now() - this.received < 1800) return;
     this.polling = true;
     try {
-      this.deliver(await this.feed.snapshot());
+      const snapshot = await this.feed.snapshot();
+      if (snapshot.slot !== this.lastSocketSlot) this.deliver(snapshot, false);
     } catch (error) {
       this.log(failure("snapshot_failed", "snapshot", this.seasonId, error));
     } finally {
       this.polling = false;
     }
   }
-  private deliver = (snapshot: Snapshot) => {
+  private deliver = (snapshot: Snapshot, socket = true) => {
     if (this.stopped || (this.latest && snapshot.slot < this.latest.slot)) return;
+    if (socket) this.lastSocketSlot = snapshot.slot;
     this.latest = snapshot;
     this.received = Date.now();
     const { market } = snapshot;

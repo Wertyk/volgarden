@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { address, isAddress } from "@solana/kit";
 import { createConfig, signerFromBytes } from "@volgarden/solana";
 import { z } from "zod";
+import { relayDefaults } from "./sponsor";
 
 export class InvalidConfig extends Error {
   constructor(field: string) {
@@ -38,7 +39,7 @@ const schema = z.object({
   ADMIN_KEY: key,
   BOT_SEED: key,
   MARKET_ADMIN: pubkey,
-  FEED: pubkey,
+  FEED: pubkey.optional(),
   BASE_RPC: endpoint(),
   BASE_WS: endpoint(true),
   ER_RPC: endpoint(),
@@ -47,6 +48,12 @@ const schema = z.object({
   JOIN_PER_IP: positive.default(6),
   JOIN_PER_HOUR: positive.default(60),
   JOIN_PER_DAY: positive.default(150),
+  WITHDRAW_PER_IP: positive.default(relayDefaults.ip),
+  WITHDRAW_PER_HOUR: positive.default(relayDefaults.hour),
+  WITHDRAW_PER_DAY: positive.default(relayDefaults.day),
+  REJOIN_PER_IP: positive.default(relayDefaults.ip),
+  REJOIN_PER_HOUR: positive.default(relayDefaults.hour),
+  REJOIN_PER_DAY: positive.default(relayDefaults.day),
   SPONSOR_CONCURRENCY: positive.default(4),
   SPONSOR_FLOOR_LAMPORTS: z
     .string()
@@ -102,6 +109,8 @@ export async function loadConfig(env: Record<string, string | undefined>) {
       ip: e.JOIN_PER_IP,
       hour: e.JOIN_PER_HOUR,
       day: e.JOIN_PER_DAY,
+      withdraw: { ip: e.WITHDRAW_PER_IP, hour: e.WITHDRAW_PER_HOUR, day: e.WITHDRAW_PER_DAY },
+      rejoin: { ip: e.REJOIN_PER_IP, hour: e.REJOIN_PER_HOUR, day: e.REJOIN_PER_DAY },
       concurrency: e.SPONSOR_CONCURRENCY,
       floor: e.SPONSOR_FLOOR_LAMPORTS,
     },

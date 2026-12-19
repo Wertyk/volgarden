@@ -31,6 +31,7 @@ import {
   TOKEN_PROGRAM,
   tokenAccount,
 } from "./config";
+import { requireWallet } from "./destination";
 import {
   findBufferPlayerPda,
   getRejoinInstructionAsync,
@@ -141,6 +142,7 @@ export async function buildWithdraw(
   lifetime: BlockhashLifetimeConstraint | Blockhash,
   existingTokenAccount = false,
 ) {
+  if (!existingTokenAccount) requireWallet(destination);
   const target = existingTokenAccount ? destination : await tokenAccount(destination, c.mint);
   const instructions: Instruction[] = existingTokenAccount
     ? []

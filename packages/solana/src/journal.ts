@@ -23,7 +23,13 @@ export function cashJournal(storage: StringStore, c: GardenConfig, owner: string
       if (
         !state ||
         state.owner !== owner ||
+        typeof state.id !== "string" ||
         !state.id ||
+        [state.completedIds, state.usedBlockhashes].some(
+          (list) =>
+            list !== undefined &&
+            (!Array.isArray(list) || list.some((id) => typeof id !== "string")),
+        ) ||
         !state.destination ||
         typeof state.amount !== "bigint" ||
         typeof state.rejoin !== "boolean" ||

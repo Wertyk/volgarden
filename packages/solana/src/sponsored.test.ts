@@ -9,6 +9,7 @@ import {
   createSolanaRpcFromTransport,
   createTransactionMessage,
   generateKeyPairSigner,
+  getAddressEncoder,
   getBase58Decoder,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
@@ -20,11 +21,13 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import type { Pending } from "@volgarden/application";
-import { expect, it } from "vitest";
+import { CashOut, type Pending } from "@volgarden/application";
+import { expect, it, vi } from "vitest";
+import { player } from "../../domain/test/fixtures";
 import { SolanaGameActions } from "./actions";
-import { createConfig, SYSTEM_PROGRAM, tokenAccount } from "./config";
+import { createConfig, SYSTEM_PROGRAM, TOKEN_PROGRAM, tokenAccount } from "./config";
 import { getRejoinInstructionAsync, getWithdrawInstructionAsync } from "./generated";
+import { cashJournal } from "./journal";
 import { buildRejoin, buildWithdraw, checkSponsored, createAta } from "./sponsored";
 
 const owner = await generateKeyPairSigner();
@@ -148,6 +151,10 @@ it("journals the owner signature before the HTTP callback and recovers a lost re
   const pending: Pending[] = [];
   const rpc = createSolanaRpcFromTransport((async ({ payload }) => {
     const { id, method } = payload as { id: number; method: string };
+    if (method === "getTransaction")
+      expect((payload as { params: unknown[] }).params[1]).toMatchObject({
+        maxSupportedTransactionVersion: 1,
+      });
     const value = method === "getLatestBlockhash" ? lifetime : null;
     const result =
       method === "getSignaturesForAddress"
@@ -226,4 +233,127 @@ it("accepts either a recent blockhash or a full RPC lifetime from a client", asy
   expect(await buildWithdraw(c, owner, sponsor, recipient, 1n, lifetime.blockhash)).toBe(
     await buildWithdraw(c, owner, sponsor, recipient, 1n, lifetime),
   );
+});
+
+it("refuses missing off-curve accounts and wrong mints before signing", async () => {
+  let value: unknown = null;
+  const rpc = createSolanaRpcFromTransport((async ({ payload }) => ({
+    id: (payload as { id: number }).id,
+    jsonrpc: "2.0",
+    result: { context: { slot: 1 }, value },
+  })) as RpcTransport);
+  const actions = new SolanaGameActions(c, { base: rpc, rollup: rpc }, { owners: [owner] });
+  await expect(actions.validateDestination(dest)).rejects.toThrow(
+    "This is a token account that does not exist yet. Enter a wallet address.",
+  );
+  const data = Buffer.alloc(165);
+  data[108] = 1;
+  value = { owner: TOKEN_PROGRAM, data: [data.toString("base64"), "base64"] };
+  await expect(actions.validateDestination(dest)).rejects.toMatchObject({ code: "destination" });
+  data.set(getAddressEncoder().encode(c.mint));
+  value = { owner: TOKEN_PROGRAM, data: [data.toString("base64"), "base64"] };
+  await actions.validateDestination(dest);
+});
+it("takes a different blockhash before signing a second identical withdrawal", async () => {
+  let reads = 0;
+  const rpc = createSolanaRpcFromTransport((async ({ payload }) => {
+    const { id, method } = payload as { id: number; method: string };
+    const value =
+      method === "getLatestBlockhash"
+        ? { ...lifetime, blockhash: ++reads <= 2 ? lifetime.blockhash : c.feed }
+        : null;
+    return { jsonrpc: "2.0", id, result: { context: { slot: 1 }, value } };
+  }) as RpcTransport);
+  const packets: string[] = [];
+  const signTransactions = vi.fn(owner.signTransactions);
+  const actions = new SolanaGameActions(
+    c,
+    { base: rpc, rollup: rpc },
+    {
+      owners: [{ ...owner, signTransactions }],
+      sponsored: {
+        sponsor,
+        send: async (_, packet) => {
+          packets.push(packet);
+          return "confirmed";
+        },
+      },
+    },
+  );
+  for (let i = 0; i < 2; i++) await actions.withdraw(owner.address, recipient, 1n, async () => {});
+  expect(packets[0]).not.toBe(packets[1]);
+  expect(signTransactions).toHaveBeenCalledTimes(2);
+});
+
+it("will not build an ATA for an off-curve wallet", async () => {
+  await expect(buildWithdraw(c, owner, sponsor, dest, 1n, lifetime)).rejects.toMatchObject({
+    code: "destination",
+  });
+});
+
+it("remembers A across two tabs and an equal B after a reload using the real cash journal", async () => {
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      entries.set(key, value);
+    },
+  };
+  const journal = () => cashJournal(storage, c, owner.address);
+  const sent: string[] = [];
+  let hashes = 0;
+  const rpc = createSolanaRpcFromTransport((async ({ payload }) => {
+    const { id, method } = payload as { id: number; method: string };
+    const value =
+      method === "getLatestBlockhash"
+        ? { ...lifetime, blockhash: ++hashes <= 2 ? lifetime.blockhash : c.feed }
+        : null;
+    return { id, jsonrpc: "2.0", result: { context: { slot: 1 }, value } };
+  }) as RpcTransport);
+  const tab = () =>
+    new CashOut(
+      {
+        actions: new SolanaGameActions(
+          c,
+          { base: rpc, rollup: rpc },
+          {
+            owners: [owner],
+            sponsored: {
+              sponsor,
+              send: async (_, packet) => {
+                sent.push(packet);
+                return "confirmed";
+              },
+            },
+          },
+        ),
+        clock: { nowMs: Date.now, sleep: vi.fn() },
+        store: {
+          locate: async () => ({ where: "base", player }),
+          tradeState: vi.fn(),
+          leaderboard: vi.fn(),
+          openPositions: vi.fn(),
+        },
+      },
+      journal(),
+    );
+  const request = {
+    id: "A",
+    owner: owner.address,
+    destination: recipient,
+    amount: 1n,
+    rejoin: false,
+  };
+  await journal().save({ ...request, stage: "withdraw" });
+  const first = await journal().load();
+  const stale = await journal().load();
+  if (!first || !stale) throw Error("Missing withdrawal A");
+  const other = tab();
+  await tab().resume(first);
+  await tab().start({ ...request, id: "B" });
+  await expect(other.resume(stale)).rejects.toThrow();
+  await expect(tab().start(request)).rejects.toThrow();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).not.toBe(sent[0]);
+  expect((await journal().load())?.completedIds).toEqual(["A", "B"]);
 });

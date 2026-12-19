@@ -59,6 +59,9 @@ fn verify_season(events: &[View]) {
     assert_eq!(open.0, "SeasonOpened");
     let opened = open.n("opened_at") as i64;
     assert_eq!(opened, open.n("at") as i64);
+    let tick = open.n("last_tick_at") as i64;
+    assert!(matches!(opened.checked_sub(tick), Some(0 | 1)));
+    fresh(tick, open.n("published_at") as i64);
     fresh(opened, open.n("published_at") as i64);
     assert!(open.n("measured_seconds") >= 300);
     assert!((1..=1800).contains(&open.n("rate_window")));

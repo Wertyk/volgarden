@@ -175,6 +175,7 @@ fn replay_from_public_logs() {
         }
     }
     for (name, field, value) in [
+        ("SeasonOpened", "last_tick_at", 0),
         ("SeasonOpened", "published_at", 0),
         ("Ticked", "publish_time", 0),
         ("Ticked", "at", 0),
@@ -490,8 +491,10 @@ fn replay_full_exit_reentry_coverage_void_and_auto_harvest() {
     r.warm();
     r.join(ALICE);
     r.join(BOB);
-    // Open before the next tick, with one observed and two missing seconds.
+    // A changed price after a gap must enter history before the opening buy.
     r.advance(0, 3);
+    r.refuses(Er, ALICE, r.call("buy", ALICE, &order(0, DEW, 0)), 6011);
+    r.tick(0, 50_500);
     for who in [ALICE, BOB] {
         r.buy(who, 0);
         let account = r.vm.ephemeral().get_account(&r.g.players[who]).unwrap();

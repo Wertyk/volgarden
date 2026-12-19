@@ -37,6 +37,7 @@ export class SolanaMarketFeed implements MarketFeed {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let disconnect = () => {};
     let lastSlot = -1n;
+    let lastLiveSlot = -1n;
     let delay = 250;
     let request = 0;
     const start = () => {
@@ -65,9 +66,16 @@ export class SolanaMarketFeed implements MarketFeed {
         timer = setTimeout(drop, 3000);
       };
       const deliver = (snapshot: Snapshot, live: boolean) => {
-        if (stopped || controller.signal.aborted || snapshot.slot < lastSlot) return;
+        if (
+          stopped ||
+          controller.signal.aborted ||
+          snapshot.slot < lastSlot ||
+          (!live && snapshot.slot === lastLiveSlot)
+        )
+          return;
         lastSlot = snapshot.slot;
         if (live) {
+          lastLiveSlot = snapshot.slot;
           arm();
           delay = 250;
         }

@@ -89,7 +89,7 @@ export async function compose(
     random: systemRandom,
     derive: async (name, generation) => {
       const key = await deriveBot(botSeed, name, generation);
-      botKeys.set(name, key);
+      botKeys.set(key.address, key);
       return key.address;
     },
     join: async (owner) => {
@@ -112,9 +112,10 @@ export async function compose(
     log,
     live,
     root: fileURLToPath(new URL("../../web/dist/", import.meta.url)),
+    capacity: (ip) => spending.capacity(client(ip)),
     join: (owner, ip) => spending.join(owner, client(ip)),
     relay: (kind, packet, ip) =>
-      spending.relay(client(ip), (reserve) => relay.send(kind, packet, reserve)),
+      spending.relay(client(ip), (reserve) => relay.send(kind, packet, reserve), kind),
     health: async () => {
       if (!healthBalance || Date.now() >= refreshAt) {
         refreshAt = Date.now() + 15000;

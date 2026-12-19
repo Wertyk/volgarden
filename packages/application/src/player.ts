@@ -8,7 +8,7 @@ import {
   quoteSell,
   type Side,
 } from "@volgarden/domain";
-import { type Clock, type Game, GameError, type Pending, seconds } from "./ports";
+import { ChainTime, type Clock, type Game, GameError, type Pending } from "./ports";
 
 async function waitFor<T>(clock: Clock, read: () => Promise<T | undefined>): Promise<T> {
   const deadline = clock.nowMs() + 60000;
@@ -82,13 +82,17 @@ function refused(error: string) {
   return { ok: false as const, error, message: refusalMessage(error) };
 }
 export interface Intent {
+  minOut?: bigint;
   kind: "buy" | "sell";
   side: Side;
   amount: bigint;
 }
 
 export class PlaceTrade {
-  constructor(private readonly game: Game) {}
+  constructor(
+    private readonly game: Game,
+    private readonly time = new ChainTime(),
+  ) {}
   async run(
     owner: string,
     intent: Intent,
@@ -104,12 +108,15 @@ export class PlaceTrade {
       const quote = (kind === "buy" ? quoteBuy : quoteSell)(
         market,
         player,
-        seconds(clock),
+        this.time.now(market, clock),
         side,
         amount,
       );
       if (!quote.ok) return refused(quote.error);
-      const minOut = (quote.out * (PPM - slippagePpm)) / PPM;
+      const minOut = intent.minOut ?? (quote.out * (PPM - slippagePpm)) / PPM;
+      if (minOut < 0n) return refused("InvalidSlippage");
+      if (quote.out < minOut)
+        return { ...refused("Slippage"), message: "The price moved. Check the new price." };
       const fill = await actions[kind](owner, side, amount, minOut);
       return { ok: true as const, ...fill, minOut, quote };
     } catch (error) {
@@ -131,6 +138,9 @@ export interface CashState extends CashRequest {
   stage: "harvest" | "exit" | "waiting" | "withdraw" | "rejoin" | "done";
   pending?: Pending;
   balanceBeforeSend?: bigint;
+  completedIds?: readonly string[];
+  usedBlockhashes?: readonly string[];
+  cancelled?: boolean;
 }
 // Persist each state before resolving save. Use one journal per owner and market.
 export interface CashJournal {
@@ -143,40 +153,93 @@ export class CashOut {
     private readonly game: Game,
     private readonly journal: CashJournal,
   ) {}
-  async run(request: CashRequest) {
+  // Legacy callers may pass a loaded state to run. New callers should choose explicitly.
+  run(request: CashRequest) {
+    return this.execute(request, "stage" in request ? "resume" : "auto");
+  }
+  start(request: CashRequest) {
+    return this.execute(request, "start");
+  }
+  resume(request: CashRequest) {
+    return this.execute(request, "resume");
+  }
+  cancel(id: string) {
+    return this.exclusive(async () => {
+      const saved = await this.journal.load();
+      if (
+        !saved ||
+        saved.id !== id ||
+        saved.pending ||
+        saved.stage === "done" ||
+        saved.stage === "rejoin"
+      )
+        throw Error("Cannot cancel this withdrawal");
+      const state: CashState = {
+        ...saved,
+        stage: "done",
+        cancelled: true,
+        completedIds: [...(saved.completedIds ?? []), id],
+      };
+      await this.journal.save(state);
+      return state;
+    });
+  }
+  private async exclusive(task: () => Promise<CashState>) {
     if (this.busy) throw Error("Cash out in progress");
     this.busy = true;
     try {
-      return await this.resume(request);
+      return await task();
     } finally {
       this.busy = false;
     }
   }
-  private async resume(request: CashRequest) {
+  private execute(request: CashRequest, mode: "start" | "resume" | "auto") {
+    return this.exclusive(() => this.advance(request, mode));
+  }
+  private async advance(request: CashRequest, mode: "start" | "resume" | "auto") {
     const { owner, destination, amount, rejoin, id } = request;
     if (!id || amount <= 0n || amount > MAX_U64 || !destination) throw Error("Invalid withdrawal");
     const { clock, store, actions } = this.game;
     const saved = await this.journal.load();
+    const outstanding = saved && saved.stage !== "done" ? saved : undefined;
+    if (mode === "resume" && outstanding?.id !== id)
+      throw Error("Withdrawal is no longer outstanding");
+    if (outstanding && (mode === "start" || outstanding.id !== id))
+      throw Error("Resume the original withdrawal first");
     if (
-      saved &&
-      (saved.stage !== "done" || saved.id === id) &&
-      (saved.id !== id ||
-        saved.owner !== owner ||
+      saved?.id === id &&
+      (saved.owner !== owner ||
         saved.destination !== destination ||
         saved.amount !== amount ||
         saved.rejoin !== rejoin)
     )
       throw Error("Resume the original withdrawal first");
-    let state: CashState = saved?.id === id ? saved : { ...request, stage: "harvest" };
+    if (mode === "auto" && saved?.id === id && saved.stage === "done") return saved;
+    // Upgrade old single-request journals on the next save. History and the
+    // current request are replaced in one atomic storage write under the tab lock.
+    const completed = new Set(saved?.completedIds);
+    if (saved?.stage === "done") completed.add(saved.id);
+    if (completed.has(id)) throw Error("Withdrawal already completed");
+    const hashes = new Set(saved?.usedBlockhashes);
+    const fields = { owner, destination, amount, rejoin, id };
+    let state: CashState = outstanding ?? { ...fields, stage: "harvest" };
     const save = async (
       stage: CashState["stage"],
       pending?: Pending,
       balanceBeforeSend?: bigint,
     ) => {
-      state = { ...request, stage, pending, balanceBeforeSend };
+      if (stage === "done") completed.add(id);
+      if (stage === "withdraw" && pending?.blockhash) hashes.add(pending.blockhash);
+      state = {
+        ...fields,
+        stage,
+        pending,
+        balanceBeforeSend,
+        completedIds: [...completed],
+        usedBlockhashes: [...hashes],
+      };
       await this.journal.save(state);
     };
-    if (state.stage === "done") return state;
     const afterPayment = rejoin ? "rejoin" : "done";
     // Save a signature before broadcasting. An interrupted send is ambiguous until
     // confirmation, explicit failure, or expiry of that exact blockhash.
@@ -201,13 +264,19 @@ export class CashOut {
     }
     if (state.stage === "harvest" || state.stage === "exit") {
       await save("harvest");
-      let location = await store.locate(owner);
-      if (location.where === "missing") throw Error("Player not found");
+      const locate = () =>
+        waitFor(clock, async () => {
+          const location = await store.locate(owner);
+          return location.where === "pending" ? undefined : location;
+        });
+      let location = await locate();
       if (location.where === "rollup" && hasPosition(location.player)) {
         await actions.harvest(owner);
-        location = await store.locate(owner);
+        location = await locate();
       }
+      if (location.where === "missing") throw Error("Player not found");
       if (location.where === "rollup") {
+        await actions.validateDestination?.(destination);
         if (location.player.balance < amount) throw new GameError("InsufficientBalance");
         await save("exit");
         await actions.exit(owner, (tx) => save("exit", tx));
@@ -221,7 +290,23 @@ export class CashOut {
       });
       if (p.balance < amount) throw new GameError("InsufficientBalance");
       await save("withdraw");
-      await actions.withdraw(owner, destination, amount, (tx) => save("withdraw", tx, p.balance));
+      try {
+        await actions.withdraw(
+          owner,
+          destination,
+          amount,
+          (tx) => save("withdraw", tx, p.balance),
+          [...hashes],
+        );
+      } catch (error) {
+        // Only explicit pre-broadcast refusals can discard a prepared signature.
+        if (
+          error instanceof GameError &&
+          ["destination", "limit", "invalid", "sponsor"].includes(error.code)
+        )
+          await save("withdraw");
+        throw error;
+      }
       await save(afterPayment);
     }
     if (state.stage === "rejoin") {

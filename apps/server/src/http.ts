@@ -11,12 +11,13 @@ import { z } from "zod";
 import { Refused } from "./cosign";
 import type { Live } from "./live";
 import { failure, type Log } from "./log";
-import { Duplicate, Limited } from "./sponsor";
+import { JoinPending, Limited, LowSponsorBalance } from "./sponsor";
 
 interface Dependencies {
   config: GardenConfig;
   sponsor: Address;
   live: Live;
+  capacity(ip: string): Promise<boolean>;
   join(owner: Address, ip: string): Promise<string | null>;
   relay(kind: SponsoredKind, packet: string, ip: string): Promise<string>;
   health(): Promise<{
@@ -95,10 +96,23 @@ export function http(d: Dependencies) {
       c.header("Retry-After", String(error.retryAfterSeconds));
       return c.json({ error: "limit", retryAfterSeconds: error.retryAfterSeconds }, 429);
     }
-    if (error instanceof Duplicate) return c.json({ error: "duplicate" }, 409);
-    if (error instanceof Refused) return c.json({ error: "invalid" }, 400);
+    if (error instanceof JoinPending) {
+      c.header("Retry-After", String(error.retryAfterSeconds));
+      return c.json({ error: "pending", retryAfterSeconds: error.retryAfterSeconds }, 409);
+    }
+    if (error instanceof Refused)
+      return c.json({ error: error.message === "destination" ? "destination" : "invalid" }, 400);
+    if (error instanceof LowSponsorBalance) return c.json({ error: "sponsor" }, 503);
     d.log(failure("request_failed", c.var.action ?? "request", c.var.season, error));
-    return c.json({ error: "sponsor" }, 503);
+    return c.json({ error: "network" }, 503);
+  });
+  app.get("/api/capacity", async (c) => {
+    const ip = clientIp(
+      d.fly,
+      c.env?.incoming?.socket.remoteAddress,
+      c.req.header("fly-client-ip"),
+    );
+    return c.json({ withdraw: await d.capacity(ip) });
   });
   app.get("/healthz", async (c) => c.json(await d.health()));
   app.get("/api/config", (c) =>

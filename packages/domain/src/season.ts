@@ -46,12 +46,8 @@ function imputeGap(meter: MarketView["meter"], gap: bigint, perSecond: bigint, w
   for (let i = 0n; i < min(gap - 1n, BigInt(window)); i++) smooth(meter, perSecond, window);
 }
 
-// Preview an unchanged price across missing seconds without committing
-// imputed returns before the next observation.
 export function openingRate(m: MarketView, now: bigint) {
-  const meter = openingMeter(m, now);
-  imputeGap(meter, max(now, m.lastAt) - meter.lastTickAt, 0n, m.config.rateWindow);
-  return meter.rate;
+  return openingMeter(m, now).rate;
 }
 
 export function phaseAt(m: MarketView, now: bigint) {
@@ -119,7 +115,7 @@ export function settlement(m: MarketView, randomness: bigint, timeout = false) {
     timeout || m.lastAt >= settlementDeadline(m) ? 2 : m.coveredSeconds < 100 ? 1 : 0;
   const voided = voidReason !== 0;
   const bell = voided ? 0 : Number(TRADE_SECONDS + (randomness % (SEASON_SECONDS - TRADE_SECONDS)));
-  const rate = voided ? 0n : m.checkpoints[bell].sumSq / BigInt(bell + 1);
+  const rate = voided ? 0n : m.checkpoints[Math.min(bell, m.filled - 1)].sumSq / BigInt(bell + 1);
   const payout = voided ? { stormPpm: PPM / 2n, calmPpm: PPM / 2n } : payoutPpm(rate, m.strike);
   const pool = positionValue({ storm: m.stormReserve, calm: m.calmReserve }, payout.stormPpm);
   return {

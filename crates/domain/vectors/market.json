@@ -2980,15 +2980,107 @@
   },
   {
     "expected": {
-      "k": "323624595470",
+      "error": "StalePrice",
+      "measured_seconds": "301",
+      "n": "302",
+      "published_at": "2",
+      "rate": "165562913907",
+      "second_closed": false,
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "4",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "0",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "493421052631",
       "measured_seconds": "302",
-      "n": "303",
-      "opened_at": "9",
-      "opening_rate": "323624595470",
+      "n": "304",
+      "opened_at": "4",
+      "opening_rate": "493421052631",
       "published_at": "4",
-      "rate": "330033003300",
-      "second_closed": true,
-      "second_sum": "0"
+      "rate": "493421052631",
+      "second_closed": false,
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "4",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "0",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ],
+        [
+          "4",
+          "10201"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "493421052631",
+      "measured_seconds": "302",
+      "n": "304",
+      "opened_at": "4",
+      "opening_rate": "493421052631",
+      "published_at": "4",
+      "rate": "493421052631",
+      "second_closed": false,
+      "second_sum": "430557811267881"
+    },
+    "input": {
+      "buy_at": "4",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "0",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ],
+        [
+          "4",
+          "10201"
+        ],
+        [
+          "4",
+          "10400"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "error": "StalePrice",
+      "measured_seconds": "301",
+      "n": "302",
+      "published_at": "4",
+      "rate": "165562913907",
+      "second_closed": false,
+      "second_sum": "50000000000000"
     },
     "input": {
       "buy_at": "9",

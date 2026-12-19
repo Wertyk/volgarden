@@ -56,6 +56,7 @@ export type SeasonOpenedEvent = {
   seed: bigint;
   strikeMulPpm: bigint;
   feePpm: number;
+  lastTickAt: bigint;
 };
 
 export type SeasonOpenedEventArgs = {
@@ -72,6 +73,7 @@ export type SeasonOpenedEventArgs = {
   seed: number | bigint;
   strikeMulPpm: number | bigint;
   feePpm: number;
+  lastTickAt: number | bigint;
 };
 
 /** Gets the encoder for {@link SeasonOpenedEventArgs} event data. */
@@ -91,6 +93,7 @@ export function getSeasonOpenedEventEncoder(): FixedSizeEncoder<SeasonOpenedEven
       ["seed", getU64Encoder()],
       ["strikeMulPpm", getU64Encoder()],
       ["feePpm", getU32Encoder()],
+      ["lastTickAt", getI64Encoder()],
     ]),
     [getConstantEncoder(SEASON_OPENED_EVENT_DISCRIMINATOR)],
   );
@@ -113,6 +116,7 @@ export function getSeasonOpenedEventDecoder(): FixedSizeDecoder<SeasonOpenedEven
       ["seed", getU64Decoder()],
       ["strikeMulPpm", getU64Decoder()],
       ["feePpm", getU32Decoder()],
+      ["lastTickAt", getI64Decoder()],
     ]),
     [getConstantDecoder(SEASON_OPENED_EVENT_DISCRIMINATOR)],
   );

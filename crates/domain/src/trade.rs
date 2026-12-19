@@ -53,7 +53,9 @@ impl Trade {
         if market.meter.samples == 0 || market.meter.prev_price <= 0 {
             return Err(NoPrice);
         }
-        if !is_fresh(now, market.published_at) {
+        if !is_fresh(now, market.published_at)
+            || !matches!(now.checked_sub(market.meter.last_tick_at), Some(0 | 1))
+        {
             return Err(StalePrice);
         }
         let mut meter = market.meter;
@@ -82,7 +84,7 @@ impl Trade {
         self.calm = seed;
         self.collateral = seed;
         self.positions = 0;
-        self.quote.rate = meter.opening_rate(now, config.rate_window);
+        self.quote.rate = meter.rate;
         self.quote.k = math::strike(self.quote.rate, config.strike_mul_ppm);
         Ok(())
     }

@@ -184,6 +184,9 @@ it("runs the bundled server with loopback RPC, drains a live connection and a pe
     const cfg = (await (await fetch(`${base}/api/config`, { signal })).json()) as {
       sponsor: string;
     };
+    expect(await (await fetch(`${base}/api/capacity`, { signal })).json()).toEqual({
+      withdraw: true,
+    });
     const transaction = await buildWithdraw(
       config,
       owner,

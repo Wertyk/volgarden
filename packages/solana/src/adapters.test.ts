@@ -246,6 +246,7 @@ function mockSender(status: unknown) {
       case "getSignatureStatuses":
         return context([status]);
       case "getTransaction":
+        expect(args[1]).toMatchObject({ maxSupportedTransactionVersion: 1 });
         return { meta: { logMessages: logs, err: null } };
       case "getBlockHeight":
         return 90;
@@ -326,19 +327,19 @@ it("sponsors a wallet ATA and withdrawal together, with a separate device signat
     { base, rollup: new TransactionSender(transport, "rollup") },
   );
   const save = vi.fn(async () => {});
-  await actions.withdraw(owner.address, WIF, 100n, save);
+  await actions.withdraw(owner.address, owner.address, 100n, save);
   expect(save).toHaveBeenCalledOnce();
   const [feePayer, instructions] = submit.mock.calls[0];
   expect(feePayer.address).toBe(payer.address);
   expect(instructions).toHaveLength(2);
-  const ata = await tokenAccount(WIF, config.mint);
+  const ata = await tokenAccount(owner.address, config.mint);
   expect(instructions[0].accounts?.[1].address).toBe(ata);
   expect(instructions[1].accounts?.some((a) => a.address === ata)).toBe(true);
   const signed = await signInstructions(feePayer, instructions, await base.warm());
   expect(Object.keys(signed.signatures)).toEqual([payer.address, owner.address]);
 });
 
-it("ignores an older HTTP read racing with a newer notification and stops while reconnecting", async () => {
+it.each([20, 22])("ignores HTTP slot %i racing with a notification at 22", async (slot) => {
   vi.useFakeTimers();
   const deferred = Promise.withResolvers<unknown>();
   const sockets: SocketHandlers[] = [];
@@ -358,7 +359,7 @@ it("ignores an older HTTP read racing with a newer notification and stops while 
   sockets[0].open();
   sockets[0].message(JSON.stringify({ id: 1, jsonrpc: "2.0", result: 12 }));
   sockets[0].message(notification(22));
-  deferred.resolve(context(marketData, 20));
+  deferred.resolve(context(marketData, slot));
   await vi.advanceTimersByTimeAsync(1);
   sockets[0].drop();
   stop();
@@ -465,4 +466,8 @@ it("rechecks the 100-slot crank repair boundary before sending the admin transac
   slot = 110;
   await expect(actions.repairCrank()).rejects.toThrow("submitted");
   expect(send.mock.calls[0][1]).toHaveLength(3);
+});
+
+it("defaults to the SOL/USD market", () => {
+  expect(config.feed).toBe("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu");
 });

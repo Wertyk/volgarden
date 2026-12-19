@@ -39,6 +39,20 @@ export class TransactionSender {
     });
     return value;
   }
+  private readonly withdrawals = new Set<string>();
+  async withdrawalLifetime(used: readonly string[]) {
+    const deadline = Date.now() + this.timeoutMs;
+    do {
+      const lifetime = await this.warm();
+      if (!this.withdrawals.has(lifetime.blockhash) && !used.includes(lifetime.blockhash)) {
+        this.withdrawals.add(lifetime.blockhash);
+        return lifetime;
+      }
+      this.cache = undefined;
+      await pause(75);
+    } while (Date.now() < deadline);
+    throw Error("Waiting for a new blockhash");
+  }
   keepWarm() {
     const refresh = () => void this.warm().catch(() => {});
     refresh();
@@ -69,6 +83,7 @@ export class TransactionSender {
     payer: TransactionPartialSigner,
     instructions: readonly Instruction[],
     beforeSend?: BeforeSend,
+    withdrawalHashes?: readonly string[],
   ) {
     const deadline = Date.now() + this.timeoutMs;
     const controller = new AbortController();
@@ -77,7 +92,9 @@ export class TransactionSender {
     try {
       for (const [id, expiry] of this.recent) if (expiry <= Date.now()) this.recent.delete(id);
       for (;;) {
-        const lifetime = await this.warm();
+        const lifetime = await (withdrawalHashes
+          ? this.withdrawalLifetime(withdrawalHashes)
+          : this.warm());
         const signed = await signInstructions(payer, instructions, lifetime);
         const id = getSignatureFromTransaction(signed);
         if (signal.aborted || Date.now() >= deadline) throw Error("Transaction timed out");
@@ -88,7 +105,7 @@ export class TransactionSender {
           continue;
         }
         this.recent.set(id, Date.now() + 60000);
-        await beforeSend?.({ signature: id, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+        await beforeSend?.({ signature: id, ...lifetime });
         const sent = await this.rpc
           .sendTransaction(getBase64EncodedWireTransaction(signed), {
             encoding: "base64",
@@ -126,7 +143,7 @@ export class TransactionSender {
         .getTransaction(signature(id), {
           commitment: "confirmed",
           encoding: "json",
-          maxSupportedTransactionVersion: 0,
+          maxSupportedTransactionVersion: 1,
         })
         .send({ abortSignal: signal });
       if (tx?.meta?.err) failure(tx.meta.err);
