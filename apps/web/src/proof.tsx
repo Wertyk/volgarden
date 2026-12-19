@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Sky, Sprig } from "./etchings";
+import { Sprig } from "./etchings";
+import { Scene } from "./scene";
 import { pairLabel } from "./session";
 import "./proof.css";
 
@@ -153,6 +154,8 @@ function Trace({ record }: { record: Verified }) {
 }
 
 function Ledger({ records }: { records: Evidence[] }) {
+  const [limit, show] = useState(10);
+  const more = records.slice(limit, limit + 10);
   return (
     <section>
       <h2>Settlement ledger</h2>
@@ -178,7 +181,7 @@ function Ledger({ records }: { records: Evidence[] }) {
             </th>
             <th>Bell</th>
             <th>
-              Storm
+              Calm / Storm
               <br />
               DEW per share
             </th>
@@ -186,7 +189,7 @@ function Ledger({ records }: { records: Evidence[] }) {
           </tr>
         </thead>
         <tbody>
-          {records.map((r) => (
+          {records.slice(0, limit).map((r) => (
             <tr key={r.season} className={r.status === "mismatch" ? "failed" : undefined}>
               <th scope="row">
                 № {r.season} · {r.status === "verified" ? "Verified" : "Failed"}
@@ -211,7 +214,10 @@ function Ledger({ records }: { records: Evidence[] }) {
                   </td>
                   <td data-label="VRF slots">{r.metrics.vrf_slots ?? "—"}</td>
                   <td data-label="Bell">{r.result.void_reason ? "VOID" : `${r.result.bell}s`}</td>
-                  <td data-label="Storm DEW per share">{units(BigInt(r.result.storm_ppm), 6)}</td>
+                  <td data-label="Calm / Storm DEW per share">
+                    {units(1000000n - BigInt(r.result.storm_ppm), 6)} /{" "}
+                    {units(BigInt(r.result.storm_ppm), 6)}
+                  </td>
                 </>
               ) : (
                 <td colSpan={5}>{r.mismatches.join(" · ")}</td>
@@ -234,58 +240,108 @@ function Ledger({ records }: { records: Evidence[] }) {
           ))}
         </tbody>
       </table>
+      {more.length > 0 && (
+        <button type="button" onClick={() => show(limit + 10)}>
+          Show seasons {more[0].season} to {more.at(-1)?.season}
+        </button>
+      )}
     </section>
   );
 }
 
-function Instructions({ records }: { records: Evidence[] }) {
+function Command({ record }: { record: Evidence }) {
+  const [label, set] = useState("Copy");
+  const command = record.command.replace(/\s+--save(?=\s|$)/, "");
+  return (
+    <div className="command">
+      <code>{command}</code>
+      <button
+        type="button"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(command);
+            set("Copied");
+          } catch {
+            set("Copy failed");
+          }
+        }}
+      >
+        {label}
+      </button>
+    </div>
+  );
+}
+
+function Report({ records, verified }: { records: Evidence[]; verified: Verified[] }) {
   const [index, select] = useState(0);
   const record = records[index];
   const trust = new Set(record.trust);
   if (record.status === "verified" && record.inputs.opening.last_tick_at == null) trust.add(legacy);
   return (
-    <section className="proof-notes">
-      <div>
-        <h2>Repeat the check</h2>
-        <label>
-          Season{" "}
-          <select value={index} onChange={(e) => select(Number(e.target.value))}>
-            {records.map((r, i) => (
-              <option key={r.season} value={i}>
-                № {r.season}
-              </option>
+    <>
+      <div className="proof-score">
+        <h2>
+          {verified.length} of {records.length} seasons match.
+        </h2>
+        <div>
+          <label>
+            Check season{" "}
+            <select value={index} onChange={(e) => select(Number(e.target.value))}>
+              {records.map((r, i) => (
+                <option key={r.season} value={i}>
+                  № {r.season}
+                </option>
+              ))}
+            </select>{" "}
+            yourself
+          </label>
+          <Command key={record.season} record={record} />
+        </div>
+      </div>
+      <Totals records={verified} />
+      <p>
+        Totals include verified seasons only. Each check counts fresh reads and replays trades, the
+        draw and payouts down to the last unit returned to the pool. Tick gaps are measured in
+        rollup slots. Milliseconds are estimates based on each season’s average slot duration.
+      </p>
+      <Ledger records={records} />
+      <section className="proof-notes">
+        <div>
+          <h2>Repeat the check</h2>
+          <p>
+            Run the command from the VolGarden repository root. The script uses the Python standard
+            library and reads the rollup directly.
+          </p>
+          <p>
+            A price can jump and return before the next Solana base-layer slot. Both moves matter.
+            MagicBlock’s Ephemeral Rollup lets the on-chain crank sample the feed between base-layer
+            slots. The program squares each capped return and adds it to the season total.
+          </p>
+          <h3>What you still have to trust</h3>
+          <ul>
+            {Array.from(trust, (entry) => (
+              <li key={entry}>{entry}</li>
             ))}
-          </select>
-        </label>
-        <p>
-          Run this from the VolGarden repository root. The script uses the Python standard library
-          and reads the rollup directly.
-        </p>
-        <code>{record.command}</code>
-        <h3>What the check trusts</h3>
-        <ul>
-          {Array.from(trust, (entry) => (
-            <li key={entry}>{entry}</li>
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h2>On-chain addresses</h2>
-        <p>Rollup RPC · {record.rpc}</p>
-        <dl>
-          {Object.entries(record.addresses).map(([name, address]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>
-                <a href={record.links[name]} target="_blank" rel="noreferrer">
-                  {address}
-                </a>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </section>
+          </ul>
+        </div>
+        <div>
+          <h2>On-chain addresses</h2>
+          <p>Rollup RPC · {record.rpc}</p>
+          <dl>
+            {Object.entries(record.addresses).map(([name, address]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  <a href={record.links[name]} target="_blank" rel="noreferrer">
+                    {address}
+                  </a>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -295,39 +351,29 @@ export function Proof({ records }: { records: Evidence[] }) {
     .sort((a, b) => b.season - a.season);
   const verified = checks.filter((r) => r.status === "verified");
   return (
-    <>
-      <header>
-        <a className="brand" href="/">
-          <Sprig />
-          VolGarden
-        </a>
-        <a href="/">Back to market</a>
-      </header>
-      <main className="proof">
-        <div className="heading">
-          <Sky storm />
-          <h1>
-            Season <em>evidence</em>
-          </h1>
-          <Sky storm={false} />
-        </div>
+    <div className="paper proof">
+      <Scene mode="proof" proof>
+        <header>
+          <a className="brand" href="/">
+            <Sprig />
+            VolGarden
+          </a>
+          <a href="/">Back to the garden</a>
+        </header>
+        <h1>
+          Don’t trust us.
+          <br />
+          <em>Replay it.</em>
+        </h1>
         <p className="proof-intro">
-          A price can jump and return before the next Solana base-layer slot. Both moves matter.
-          MagicBlock’s Ephemeral Rollup lets the on-chain crank sample the feed between base-layer
-          slots. The program squares each capped return and adds it to the season total.
+          One Python file downloads a season from the rollup and recomputes every price reading, the
+          bell and every payout. It takes about half a minute.
         </p>
+      </Scene>
+      <main>
+        <h2 className="sr">Season evidence</h2>
         {checks.length ? (
-          <>
-            <Totals records={verified} />
-            <p>
-              Totals include verified seasons only. Each check counts fresh reads and replays
-              trades, the draw and payouts down to the last unit returned to the pool. Tick gaps are
-              measured in rollup slots. Milliseconds are estimates based on each season’s average
-              slot duration.
-            </p>
-            <Ledger records={checks} />
-            <Instructions records={checks} />
-          </>
+          <Report records={checks} verified={verified} />
         ) : (
           <p className="message">No verified seasons yet. Saved checks will appear here.</p>
         )}
@@ -337,7 +383,7 @@ export function Proof({ records }: { records: Evidence[] }) {
         <a href="/THIRD_PARTY_NOTICES.txt">Third-party notices</a>
         {import.meta.env.PROD && <a href="/runtime-licenses.txt">Runtime licenses</a>}
       </footer>
-    </>
+    </div>
   );
 }
 

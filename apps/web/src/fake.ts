@@ -96,12 +96,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export function fakeSession(mode: string): Session {
   if (mode === "unavailable") throw new Notice("Devnet unavailable");
-  const reading =
-    mode === "storm" || mode === "bell"
-      ? makeSamples(2.7)
-      : mode === "still"
-        ? makeSamples(0.22)
-        : sample;
+  const reading = ["storm", "bell", "main", "first"].includes(mode)
+    ? makeSamples(2.7)
+    : mode === "still"
+      ? makeSamples(0.22)
+      : sample;
   let index =
     mode === "locked"
       ? 954
@@ -132,10 +131,10 @@ export function fakeSession(mode: string): Session {
   if (saved) journals.set(player.owner, saved);
   const saveAccount = () => persist("practice:account", { where, player });
   let pool: Partial<MarketView> = {};
-  if (mode === "bell") {
+  if (mode === "bell" || mode === "main") {
     // Arrive just before the close with a position bought earlier in the season.
-    index = 1180;
-    season = 4n;
+    index = mode === "bell" ? 1180 : 620;
+    season = mode === "bell" ? 4n : 34n;
     where = "rollup";
     const earlier = { ...reading(577), seasonId: season };
     const invested = 50n * SHARE;
@@ -162,8 +161,25 @@ export function fakeSession(mode: string): Session {
       ...(i % 3 === 1 || i === 5 ? { calm: amount } : { storm: amount }),
     };
   });
+  if (mode === "crowd") {
+    for (let i = garden.length; i < 30; i++) {
+      garden.push({ ...garden[i % 8], owner: `guest${i.toString().padStart(3, "0")}` });
+    }
+  }
+  if (mode === "main" || mode === "first") {
+    garden.splice(3);
+    garden[0].storm = 755n * SHARE;
+    garden[1].calm = 165n * SHARE;
+    garden[2] = { ...garden[1], owner: "guestPlayer", calm: 95n * SHARE };
+  }
   const market = (): MarketView => {
     const m = { ...reading(Math.min(index, 1200)), ...pool, seasonId: season };
+    m.openPositions = garden.length + Number(hasPosition(player));
+    if (mode === "paused") {
+      m.lastAt += 3n + backgroundTicks / 10n;
+      m.meter = { ...m.meter, staleTicks: backgroundTicks + 30n };
+      return m;
+    }
     if (backgroundTicks) m.meter = { ...m.meter, samples: m.meter.samples + backgroundTicks };
     if (mode === "warm" || mode === "idle")
       return {
@@ -178,7 +194,24 @@ export function fakeSession(mode: string): Session {
     const callback = mode === "bell" ? 1225 : 1215;
     if (mode === "drawing" || (index >= request && index < callback)) m.phase = "drawing";
     if (mode === "result" || mode === "void" || index >= callback) {
-      if (mode === "void") m.coveredSeconds = 42;
+      if (mode === "void") {
+        const before = m.checkpoints[33],
+          after = m.checkpoints[81];
+        m.checkpoints = m.checkpoints.map((point, i) =>
+          i < 34
+            ? point
+            : i < 82
+              ? before
+              : {
+                  price: point.price - after.price + before.price,
+                  sumSq: point.sumSq - after.sumSq + before.sumSq,
+                },
+        );
+        m.sumSq = m.checkpoints[119].sumSq;
+        m.meter = { ...m.meter, prevPrice: m.checkpoints[119].price };
+        m.coveredSeconds = 72;
+        m.seasonSamples = 720n;
+      }
       const result = settlement(m, 16n);
       const { voidReason } = result;
       if (voidReason !== 0 && voidReason !== 1 && voidReason !== 2) throw Error("Unknown result");
@@ -233,7 +266,7 @@ export function fakeSession(mode: string): Session {
         return () => {};
       }
       const timer = setInterval(() => {
-        if (!["warm", "idle", "result", "void", "drawing"].includes(mode)) {
+        if (!["warm", "idle", "result", "void", "drawing", "paused"].includes(mode)) {
           index++;
           if (index > 1200) backgroundTicks++;
           if (index >= (mode === "bell" ? 1325 : 1260)) openSeason(season + 1n);

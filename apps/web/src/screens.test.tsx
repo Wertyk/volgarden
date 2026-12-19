@@ -5,7 +5,7 @@ import { SHARE } from "@volgarden/domain";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Payout, Scale } from "./instruments";
 import { App } from "./main";
-import { emptyPlayer, plate } from "./model";
+import { emptyPlayer } from "./model";
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -29,7 +29,7 @@ it.each([
   ["locked", /Trading closed/],
   ["idle", /Between seasons/],
   ["drawing", /Drawing the bell/],
-  ["void", /VOID · Fewer than/],
+  ["void", /Too many prices went missing/],
   ["result", /Storm pays/],
   ["unavailable", /Devnet unavailable/],
   ["recorded", /Recorded season, not live/],
@@ -64,13 +64,13 @@ it("joins, dismisses hints, buys and sells from controls, sends DEW and returns"
   fireEvent.click(screen.getByText(/Tall spikes/));
   fireEvent.click(screen.getByText(/Trade the gap/));
   fireEvent.click(screen.getByText("50"));
-  expect(screen.queryAllByText(/×/)).toHaveLength(0);
+  expect(screen.queryAllByText(/×/, { selector: ".hint" })).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: /It will shake/ }));
   fireEvent.click(await screen.findByRole("button", { name: /you · Storm/ }));
   expect(screen.getByText(/View owner/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Sell/ }));
   await screen.findByText(/Sold for/);
-  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
   fireEvent.change(screen.getByLabelText("Solana address"), {
     target: { value: "11111111111111111111111111111111" },
   });
@@ -106,7 +106,7 @@ it("retries configuration before falling back to the read-only captured stream",
   ]);
   expect(screen.queryByText("Live")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Play/ })).toBeNull();
-  expect(await screen.findAllByText("bot")).toHaveLength(8);
+  expect(await screen.findAllByText(/ · bot$/, { selector: ".plant b" })).toHaveLength(8);
 });
 
 it("reopens all five saved stages and keeps the receipt until a new withdrawal starts", async () => {
@@ -123,7 +123,7 @@ it("reopens all five saved stages and keeps the receipt until a new withdrawal s
     await advance(0);
   };
   const send = async (amount: string) => {
-    fireEvent.click(screen.getByText("Take your DEW home"));
+    fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
     fireEvent.change(screen.getByLabelText("Solana address"), {
       target: { value: "11111111111111111111111111111111" },
     });
@@ -275,12 +275,33 @@ it("shows season and all-time ranks and remembers mute", async () => {
   await screen.findByText("Practice feed");
   fireEvent.click(screen.getByRole("button", { name: "Mute" }));
   expect(localStorage.getItem("vg:mute")).toBe("yes");
-  fireEvent.click(
-    screen.getAllByText("Leaderboard").find((el) => el.tagName === "SUMMARY") as HTMLElement,
+  fireEvent.click(screen.getByRole("button", { name: "Leaderboard" }));
+  await screen.findByText("Aster · bot", { selector: "td" });
+  fireEvent.click(screen.getByRole("button", { name: "All-time" }));
+  expect(screen.getByRole("button", { name: "All-time" }).getAttribute("aria-pressed")).toBe(
+    "true",
   );
-  await screen.findByText("Aster · bot");
-  fireEvent.click(screen.getByText("All-time"));
-  expect(screen.getByText("All-time").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("keeps the marks inside the ruler from zero through extreme readings", async () => {
+  const { sample } = await import("./fake");
+  const m = sample(500);
+  const { container, rerender } = render(<Scale m={m} />);
+  for (const [multiple, percent] of [
+    [0, 5],
+    [0.5, 17],
+    [1, 50],
+    [2, 83],
+    [16, 95],
+  ]) {
+    const sumSq = BigInt(multiple ** 2 * Number(m.strike)) * 51n;
+    rerender(<Scale m={{ ...m, sumSq, calmReserve: multiple ? 999999n : 0n, stormReserve: 1n }} />);
+    expect(container.querySelector(".strikeLine")?.getAttribute("x1")).toBe("50%");
+    expect(container.querySelector("circle")?.getAttribute("cx")).toBe(`${percent}%`);
+    expect(container.querySelector("g.expected svg")?.getAttribute("x")).toBe(
+      multiple ? "95%" : "5%",
+    );
+  }
 });
 
 it("compares the final reading with the settled line and leaves an empty idle scale alone", async () => {
@@ -289,12 +310,12 @@ it("compares the final reading with the settled line and leaves an empty idle sc
   const result = { ...market.results[0], rate: 8_000_000_000n, strike: 2_250_000_000n };
   const settled = { ...market, results: [result] };
   const { container, rerender } = render(<Scale m={settled} />);
-  expect(screen.getByText("The line")).toBeTruthy();
-  expect(container.querySelector(".now strong")?.textContent).toMatch(/^9\.8\sbp$/);
-  expect(container.querySelector(".expected strong")?.textContent).toMatch(/^5\.2\sbp$/);
-  const view = plate(settled);
-  expect(container.querySelector("g.expected svg")?.getAttribute("x")).toBe(
-    `${(view.line / view.scale) * 100}%`,
+  expect(screen.queryByText("The line")).toBeNull();
+  expect(container.querySelector(".now")?.textContent).toMatch(/^it shook 9\.8\sbp$/);
+  expect(container.querySelector(".expected")).toBeNull();
+  expect(container.querySelector(".strikeLine")?.getAttribute("x1")).toBe("50%");
+  expect(parseFloat(container.querySelector("circle")?.getAttribute("cx") ?? "")).toBeCloseTo(
+    50 + 33 * Math.log2(Math.sqrt(8 / 2.25)),
   );
 
   rerender(<Scale m={(await fakeSession("idle").feed.snapshot()).market} />);
@@ -317,8 +338,7 @@ it.each([
     invested: 50n * SHARE,
     proceeds: sold * SHARE,
   };
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
-  render(<Payout m={m} players={[player]} owner="you" frozen={false} />);
+  render(<Payout m={m} players={[player]} owner="you" />);
   expect(screen.getByText(`Your payout · 6.74 DEW (${pnl})`)).toBeTruthy();
 });
 
@@ -345,7 +365,9 @@ it.each([false, true])(
       expect(screen.queryByText(/Storm pays [0-9]/)).toBeNull();
       await advance(500);
       expect(screen.getByText("Bell · 106s")).toBeTruthy();
-      expect(!!screen.queryByText("Bell struck at 106s")).toBe(!reduced);
+      expect(screen.queryByText(/Bell struck/)).toBeNull();
+      expect(document.querySelector(".holding")).toBeNull();
+      expect(!!document.querySelector("[data-bolt=true]")).toBe(!reduced);
       expect(!!screen.queryByText("Copy result")).toBe(reduced);
       await advance(1000);
       const copy = screen.getByRole("button", { name: "Copy result" });
@@ -353,7 +375,8 @@ it.each([false, true])(
       expect(screen.getByText("Copy failed")).toBeTruthy();
       await act(async () => fireEvent.click(copy));
       expect(screen.getByText("Copied")).toBeTruthy();
-      const gain = screen.getByText(/^P&L /).textContent?.slice(4);
+      const gain = screen.getByText(/^Your payout/).textContent?.match(/\((\+[\d,.]+)\)/)?.[1];
+      expect(gain).toBeTruthy();
       expect(writeText).toHaveBeenLastCalledWith(
         `I read the storm right: ${gain} DEW on VolGarden, season 4. Guess how hard it shakes → ${location.origin}`,
       );
@@ -537,7 +560,7 @@ it("opens the proof without a live market connection", async () => {
 
 it("M3-24 shares one frame loop and paints only visible canvases", async () => {
   const { fakeSession, sample } = await import("./fake");
-  const { Garden } = await import("./instruments");
+  const { Scene } = await import("./scene");
   const { observe } = await import("./model");
   const players = await fakeSession("live").positions();
   const m = sample(400);
@@ -553,13 +576,17 @@ it("M3-24 shares one frame loop and paints only visible canvases", async () => {
   const frame = () => {
     const painting = [...frames.values()];
     frames.clear();
-    for (const paint of painting) paint(0);
+    for (const paint of painting) paint(id * 40);
   };
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
-    addEventListener() {},
+  let change = () => {};
+  const media = {
+    matches: false,
+    addEventListener(_: string, callback: () => void) {
+      change = callback;
+    },
     removeEventListener() {},
-  }));
+  };
+  vi.stubGlobal("matchMedia", () => media);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -581,46 +608,93 @@ it("M3-24 shares one frame loop and paints only visible canvases", async () => {
       }
     },
   );
-  vi.stubGlobal("Path2D", class {});
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      ellipse() {}
+    },
+  );
+  const sources: HTMLCanvasElement[] = [];
+  const strokes = vi.fn();
   const painted = new Set<HTMLCanvasElement>();
-  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 50, 80),
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 400),
   );
   vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (
     this: HTMLCanvasElement,
   ) {
     return new Proxy(
-      { clearRect: () => painted.add(this) },
+      {
+        canvas: this,
+        drawImage: (source: HTMLCanvasElement) => {
+          painted.add(this);
+          sources.push(source);
+        },
+        stroke: () => {
+          if (this.isConnected) strokes();
+        },
+      },
       {
         get: (target, key) => Reflect.get(target, key) ?? (() => {}),
       },
     ) as unknown as CanvasRenderingContext2D;
   });
-  const view = render(<Garden m={m} tape={tape} players={players} scanFailed={false} />);
-  const plants = view.container.querySelectorAll<HTMLCanvasElement>(".plant canvas");
+  const view = render(
+    <Scene mode="trade" m={m} tape={tape} players={players} scanFailed={false} />,
+  );
+  const canvases = view.container.querySelectorAll("canvas");
+  expect(canvases.length).toBe(1);
+  const canvas = canvases[0];
   function intersect(target: Element, isIntersecting: boolean) {
     visibility.get(target)?.(
       [{ target, isIntersecting } as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
   }
-  for (const canvas of view.container.querySelectorAll("canvas"))
-    intersect(canvas, canvas !== plants[0]);
+  intersect(canvas, false);
+  expect(frames.size).toBe(0);
+  expect(painted.size).toBe(0);
+  intersect(canvas, true);
   expect(frames.size).toBe(1);
   frame();
-  expect(painted.has(plants[0])).toBe(false);
-  expect(painted.has(plants[1])).toBe(true);
+  expect(painted.has(canvas)).toBe(true);
+  const sprites = sources.slice(1);
+  expect(new Set(sprites).size).toBe(4);
+  expect(sprites.every((sprite) => sprite.width < canvas.width)).toBe(true);
+  sources.length = 0;
+  strokes.mockClear();
+  const storm = { ...sample(401), sumSq: m.strike * 200n };
+  tape.current = observe(tape.current, storm);
+  frame();
+  expect(sources.slice(1)).toHaveLength(sprites.length);
+  for (const [i, sprite] of sprites.entries()) expect(sources[i + 1]).toBe(sprite);
+  // One trace, twenty tip rays, and a bounded number of rain strokes.
+  expect(strokes.mock.calls.length).toBeLessThan(40);
   painted.clear();
+  frame();
+  expect(painted.size).toBe(0);
   hidden.mockReturnValue(true);
   fireEvent(document, new Event("visibilitychange"));
+  expect(frames.size).toBe(0);
   tape.current = observe(tape.current, sample(401));
-  intersect(plants[0], true);
+  intersect(canvas, true);
   frame();
   expect(painted.size).toBe(0);
   hidden.mockReturnValue(false);
   fireEvent(document, new Event("visibilitychange"));
   frame();
-  expect(painted.has(plants[0])).toBe(true);
+  expect(painted.has(canvas)).toBe(true);
+  media.matches = true;
+  change();
+  expect(frames.size).toBe(0);
+  painted.clear();
+  tape.current = observe(tape.current, sample(402));
+  view.rerender(<Scene mode="trade" m={tape.current.market} tape={tape} players={players} />);
+  expect(painted.has(canvas)).toBe(true);
+  expect(frames.size).toBe(0);
+  painted.clear();
+  view.rerender(<Scene mode="trade" m={tape.current.market} tape={tape} players={players} />);
+  expect(painted.size).toBe(0);
   view.unmount();
   expect(frames.size).toBe(0);
 });

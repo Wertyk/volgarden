@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { SOL_USD, WIF } from "@volgarden/solana";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import ProofPage, { type Evidence, Proof, type Verified } from "./proof";
 
 const market = "CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt";
@@ -61,7 +61,24 @@ it("pools tick gaps without crossing seasons and excludes voids from latency", (
   );
   expect(screen.getByText(market).getAttribute("href")).toBe("https://example.com/market");
   expect(screen.getByText("Oracle prices")).toBeTruthy();
-  expect(screen.getByText("python3 -I scripts/verify.py --season 2 --save")).toBeTruthy();
+  expect(screen.getByText("python3 -I scripts/verify.py --season 2")).toBeTruthy();
+});
+
+it("copies the displayed verification command without saving evidence", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    const record = season(42, [1, 2]);
+    record.command += " --market example";
+    render(<Proof records={[record]} />);
+    const command = "python3 -I scripts/verify.py --season 42 --market example";
+    expect(screen.getByText(command)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Copied")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("discloses missing observation times in bundled and legacy reports", () => {
@@ -78,7 +95,7 @@ it("discloses missing observation times in bundled and legacy reports", () => {
   for (const r of bundled) {
     const option = Array.from(selector.options).find((o) => o.text === `№ ${r.season}`);
     fireEvent.change(selector, { target: { value: option?.value } });
-    expect(screen.getByText(r.command)).toBeTruthy();
+    expect(screen.getByText(r.command.replace(" --save", ""))).toBeTruthy();
     if (r.status === "verified") {
       expect(screen.queryAllByText(warning)).toHaveLength(
         r.inputs.opening.last_tick_at == null ? 1 : 0,
@@ -149,7 +166,7 @@ it("keeps labelled gaps, VRF and payout visible on phones", () => {
     for (const [label, value] of [
       ["Tick slots", "10 / 10"],
       ["VRF slots", "4"],
-      ["Storm DEW per share", "0.5"],
+      ["Calm / Storm DEW per share", "0.5 / 0.5"],
     ]) {
       const cell = within(row).getByText(value);
       expect(getComputedStyle(cell).display).not.toBe("none");

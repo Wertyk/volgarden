@@ -33,7 +33,7 @@ export function dismiss(active: readonly Hint[], used: Hint) {
   return active.filter((item) => item !== used);
 }
 
-export const sides = ["storm", "calm"] as const;
+export const sides = ["calm", "storm"] as const;
 export const names = { storm: "Storm", calm: "Calm" };
 export function format(value: bigint, digits = 2) {
   const magnitude = value < 0n ? -value : value;
@@ -58,7 +58,7 @@ export function shareResult(player: PlayerView, result: SeasonResultView, site: 
   return `I read the storm right: +${gain} DEW on VolGarden, season ${result.seasonId}. Guess how hard it shakes → ${site}`;
 }
 // Round only for display. Quotes and settlement always keep their full precision.
-function displayedPair(stormPpm: bigint) {
+export function displayedPair(stormPpm: bigint) {
   const cent = PPM / 100n;
   const rounded = ((stormPpm + cent / 2n) / cent) * cent;
   return { storm: format(rounded), calm: format(PPM - rounded) };
@@ -180,7 +180,6 @@ export function plate(m: MarketView, now = m.lastAt) {
     line,
     ratio,
     projected,
-    scale: Math.max(1, line * 1.6, (real ?? 0) * 1.12, (expected ?? 0) * 1.12),
     canTrade: phase === "trading" || phase === "idle",
     season: idle ? m.seasonId + 1n : m.seasonId,
   };
@@ -205,10 +204,15 @@ export function card(
       : (out * (side === "storm" ? share : PPM - share)) / PPM;
   return { price, label, out, atBell, reason: quote.ok ? null : refusalMessage(quote.error) };
 }
-export function availableBalance(m: MarketView, player: PlayerView) {
+export function playerBalance(m: MarketView, player: PlayerView) {
   const result = m.results.find((r) => r.seasonId === player.seasonId);
   const harvest = quoteHarvest(player, result, m.treasury);
-  return harvest.ok ? harvest.balance : player.balance;
+  return {
+    available: harvest.ok ? harvest.balance : player.balance,
+    updating:
+      !harvest.ok &&
+      (harvest.error === "InsufficientEscrow" || harvest.error === "InvalidPositionCount"),
+  };
 }
 
 export function holding(m: MarketView, player: PlayerView, now = m.lastAt) {
@@ -307,22 +311,38 @@ export function observe(previous: Observation | undefined, m: MarketView): Obser
   }
   if (m.seasonSamples === last.seasonSamples) return { ...previous, market: m };
   const delta = m.seasonSamples - last.seasonSamples;
-  if (
-    m.meter.samples - last.meter.samples !== delta ||
-    m.meter.lastTickAt >= m.openedAt + SEASON_SECONDS
-  )
-    return observe(undefined, m);
+  const crossedEnd = m.meter.lastTickAt >= m.openedAt + SEASON_SECONDS;
+  const meterInSeason = !crossedEnd && m.meter.samples - last.meter.samples === delta;
   const changes = previous.changes + (m.meter.priceChanges - last.meter.priceChanges);
-  if (delta > 1n || m.meter.lastTickAt - last.meter.lastTickAt > 1n) {
-    // The last observed second may have been incomplete. Replace it and
-    // the gap with checkpoints, preserving the earlier high-frequency trace.
-    const from = last.filled - 1;
-    const restored = observe(undefined, m);
-    const points = [
-      ...previous.points.filter((p) => p.second < from),
-      ...restored.points.filter((p) => p.second >= from),
-    ];
-    return { ...restored, points, changes, exact: previous.exact };
+  if (!meterInSeason || delta > 1n || m.meter.lastTickAt - last.meter.lastTickAt > 1n) {
+    const partial = last.filled - 1;
+    // In a live gap, replace the incomplete second with its checkpoint.
+    // At the end keep all observed ticks, including the final partial second.
+    const points = meterInSeason
+      ? previous.points.filter((p) => p.second < partial)
+      : previous.points.slice();
+    let knownChanges = previous.changes;
+    if (!meterInSeason && partial >= 0) {
+      const move = change(last.meter.prevPrice, m.checkpoints[partial].price);
+      if (move) {
+        points.push({ second: partial + 0.99, move, checkpoint: true });
+        knownChanges++;
+      }
+    }
+    for (let i = Math.max(1, meterInSeason ? partial : last.filled); i < m.filled; i++) {
+      const move = change(m.checkpoints[i - 1].price, m.checkpoints[i].price);
+      if (move) knownChanges++;
+      points.push({ second: i, move, checkpoint: true });
+    }
+    // The global meter may include post-season ticks. In that case only
+    // count changes evidenced by the season's own checkpoints.
+    return {
+      market: m,
+      points,
+      changes: meterInSeason ? changes : knownChanges,
+      exact: meterInSeason && previous.exact,
+      within: 0,
+    };
   }
   const within = m.meter.lastTickAt === last.meter.lastTickAt ? previous.within + 1 : 0;
   const second = Number(m.meter.lastTickAt - m.openedAt) + Math.min(0.98, within / 10);

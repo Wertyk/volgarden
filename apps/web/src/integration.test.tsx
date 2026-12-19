@@ -16,6 +16,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   localStorage.clear();
+  history.replaceState(null, "", "/");
 });
 afterEach(() => {
   cleanup();
@@ -130,7 +131,9 @@ it("shows even a 13 ms recorded draw before striking the recorded second", async
   expect(document.querySelector(".phase")?.textContent).toContain("Drawing the bell");
   expect(screen.queryByText(/Storm pays [0-9]/)).toBeNull();
   await advance(500);
-  expect(screen.getByText("Bell struck at 106s")).toBeTruthy();
+  expect(screen.getByText("Bell · 106s")).toBeTruthy();
+  expect(screen.queryByText(/Bell struck/)).toBeNull();
+  expect(document.querySelector(".paper,[data-bolt=true]")).toBeNull();
   await advance(800);
   expect(screen.getByText(/Storm pays [0-9]/)).toBeTruthy();
   expect(screen.getByText("Recorded season, not live")).toBeTruthy();
@@ -138,7 +141,7 @@ it("shows even a 13 ms recorded draw before striking the recorded second", async
 
 const destination = "11111111111111111111111111111111";
 async function requestCash() {
-  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
   fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
   fireEvent.change(screen.getByLabelText("DEW amount"), { target: { value: "123.45" } });
   await click("Send DEW");
@@ -292,12 +295,7 @@ it("keeps the leaderboard open through a failed scan and shows the next result",
   const { store, show } = await setup();
   const scan = vi.spyOn(store, "leaderboard").mockRejectedValueOnce(Error("timeout"));
   await show();
-  const section = screen.getByText("Leaderboard", { selector: "summary" }).closest("details");
-  if (!section) throw Error("Missing leaderboard");
-  await act(async () => {
-    section.open = true;
-    fireEvent(section, new Event("toggle"));
-  });
+  await openRankings();
   expect(scan).toHaveBeenCalledOnce();
   expect(screen.queryByText("Rankings unavailable.")).toBeNull();
   await advance(500);
@@ -585,7 +583,7 @@ it("M3-01 waits for a live snapshot before recovery and isolates replay", async 
   await advance(9000);
   expect(screen.getByText("Recorded season, not live")).toBeTruthy();
   expect(pay).not.toHaveBeenCalled();
-  expect(document.querySelector(".balance, #cash, .payment, header .play")).toBeNull();
+  expect(document.querySelector(".balance, #cash, .payment, .play")).toBeNull();
   session.feed.subscribe = subscribe;
   await click("Retry devnet");
   await advance(500);
@@ -662,6 +660,59 @@ it("M3-02 reports only net profit after harvest", async () => {
   expect(screen.queryByText(/Your payout/)).toBeNull();
 });
 
+it.each(["InsufficientEscrow", "InvalidPositionCount"])(
+  "immediately refreshes a player still showing harvested shares on %s",
+  async (reason) => {
+    const { session, store, owner, show } = await setup();
+    const publish = stream(session, sample(1199));
+    const { market } = await fakeSession("result").feed.snapshot();
+    const player = { ...emptyPlayer(owner), seasonId: market.seasonId, storm: 10n * SHARE };
+    vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player });
+    const read = Promise.withResolvers<Awaited<ReturnType<typeof store.tradeState>>>();
+    const tradeState = vi.spyOn(store, "tradeState").mockReturnValue(read.promise);
+    await show();
+    expect(tradeState).not.toHaveBeenCalled();
+    const result = {
+      ...market.results[0],
+      stormPpm: 500000n,
+      escrow: reason === "InsufficientEscrow" ? 0n : 5n * SHARE,
+      openPositions: reason === "InvalidPositionCount" ? 0 : 1,
+    };
+    const settled = { ...market, results: [result] };
+    await publish(settled);
+    expect(tradeState).toHaveBeenCalledExactlyOnceWith(owner);
+    expect(screen.getByText("Updating your balance…")).toBeTruthy();
+    expect(screen.queryByText(/trade isn't available/i)).toBeNull();
+    expect(document.querySelectorAll(".order:disabled")).toHaveLength(2);
+    expect(document.querySelector(".holding")).toBeNull();
+    await publish({ ...settled, lastAt: settled.lastAt + 1n });
+    expect(tradeState).toHaveBeenCalledOnce();
+    read.resolve({
+      market: settled,
+      player: { ...player, storm: 0n, balance: 1005n * SHARE, proceeds: 5n * SHARE },
+    });
+    await advance(0);
+    expect(screen.getByText("1,005.00 DEW")).toBeTruthy();
+    expect(screen.queryByText("Updating your balance…")).toBeNull();
+    expect(document.querySelectorAll(".order:enabled")).toHaveLength(2);
+  },
+);
+
+it.each([15, 16])("checks chain time after a freeze at the bell (+%is)", async (delay) => {
+  const { session, show } = await setup();
+  const live = sample(1199);
+  const publish = stream(session, live);
+  await show();
+  await publish(live, false);
+  expect(screen.getByText(/Frozen ·/)).toBeTruthy();
+  const { market } = await fakeSession("result").feed.snapshot();
+  await publish({ ...market, lastAt: market.openedAt + 120n + BigInt(delay) });
+  expect(screen.getByText("Bell · 106s")).toBeTruthy();
+  expect(!!document.querySelector(".paper[data-bolt=true]")).toBe(delay === 15);
+  await publish({ ...market, lastAt: market.openedAt + 137n });
+  expect(!!document.querySelector("[data-bolt=true]")).toBe(delay === 15);
+});
+
 it("M3-03 uses half a DEW as soon as coverage is impossible", async () => {
   const { session, store, owner, show } = await setup();
   const m = { ...sample(805), coveredSeconds: 61 };
@@ -669,7 +720,11 @@ it("M3-03 uses half a DEW as soon as coverage is impossible", async () => {
   const player = { ...emptyPlayer(owner), seasonId: m.seasonId, storm: 10n * SHARE };
   vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player });
   await show();
-  expect(screen.getAllByText(/if it ended now/)).toHaveLength(2);
+  expect(
+    [...document.querySelectorAll(".order small")].filter((el) =>
+      el.textContent?.includes("if it ended now"),
+    ),
+  ).toHaveLength(2);
   await publish({ ...m, lastAt: m.lastAt + 1n });
   expect(screen.queryByText(/too many prices/i)).toBeNull();
   const gap = { ...m, lastAt: m.lastAt + 2n };
@@ -708,7 +763,7 @@ it("M3-05 includes the old season harvest in Max and cash out", async () => {
   await click("Max");
   await click(/It will shake/);
   expect(buy).toHaveBeenCalledWith(owner, "storm", 7374747n, expect.any(BigInt));
-  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
   fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
   fireEvent.change(screen.getByPlaceholderText("Available 7.374747"), {
     target: { value: "7.374747" },
@@ -783,7 +838,7 @@ it("M3-16 warns before emptying a player and starts a new one", async () => {
   const { session, journal, owner, actions, show } = await setup();
   const join = vi.spyOn(actions, "join");
   await show();
-  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
   fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
   fireEvent.change(screen.getByLabelText("DEW amount"), { target: { value: "1000" } });
   expect(screen.getByText(/leave this player with 0 DEW/i)).toBeTruthy();
@@ -800,11 +855,7 @@ it("M3-16 warns before emptying a player and starts a new one", async () => {
 });
 
 async function openRankings() {
-  const section = document.querySelector("details#leaderboard") as HTMLDetailsElement;
-  await act(async () => {
-    section.open = true;
-    fireEvent(section, new Event("toggle"));
-  });
+  await click("Leaderboard");
 }
 
 it("M3-17 clears the old rankings before the new scan returns", async () => {
@@ -813,11 +864,11 @@ it("M3-17 clears the old rankings before the new scan returns", async () => {
   const scan = vi.spyOn(store, "leaderboard");
   await show();
   await openRankings();
-  expect(screen.getByText("Aster · bot")).toBeTruthy();
+  expect(screen.getByText("Aster · bot", { selector: "td" })).toBeTruthy();
   const next = Promise.withResolvers<never[]>();
   scan.mockReturnValueOnce(next.promise);
   await publish({ ...sample(0), seasonId: 2n });
-  expect(screen.queryByText("Aster · bot")).toBeNull();
+  expect(screen.queryByText("Aster · bot", { selector: "td" })).toBeNull();
   expect(scan).toHaveBeenCalledTimes(2);
   next.resolve([]);
   await advance(0);
@@ -830,15 +881,22 @@ it("M3-19 distinguishes the 0.50 line from the expectation and removes void dire
   const publish = stream(session, market);
   await show();
   const v = plate(market);
-  expect(screen.getByText("0.50 line")).toBeTruthy();
-  expect(document.querySelector(".ruler .strikeLine")?.getAttribute("x1")).toBe(
-    `${(v.line / v.scale) * 100}%`,
+  expect(screen.queryByText("0.50 line")).toBeNull();
+  expect(document.querySelector(".linePrice")?.textContent).toBe(
+    `${v.line.toFixed(1)} bp pays 0.50 each`,
   );
+  expect(document.querySelector(".ruler .strikeLine")?.getAttribute("x1")).toBe("50%");
   expect(document.querySelector("g.expected svg")?.getAttribute("x")).toBe(
-    `${((v.expected ?? 0) / v.scale) * 100}%`,
+    `${50 + 33 * Math.log2((v.expected ?? 0) / v.line)}%`,
+  );
+  expect(document.querySelector(".ruler circle")?.getAttribute("cx")).toBe(
+    `${50 + 33 * Math.log2((v.real ?? 0) / v.line)}%`,
   );
   await publish((await fakeSession("void").feed.snapshot()).market);
   expect(screen.queryByText(/pays more/)).toBeNull();
+  expect(
+    document.querySelector(".ruler .strikeLine,.ruler g,.ruler .now,.ruler .expected"),
+  ).toBeNull();
   expect(screen.getByText(/^both sides pay 0.50$/i)).toBeTruthy();
 });
 
@@ -876,7 +934,7 @@ it("M3-30 waits for the configured trading fee and qualifies the new player gran
   expect(document.querySelector("#guide")?.textContent).toMatch(
     /2(?:\.00)?% trading fee.*treasury/i,
   );
-  expect(document.querySelector("header .play")?.textContent).toMatch(/new player/i);
+  expect(document.querySelector(".play")?.textContent).toMatch(/new player/i);
   expect(document.querySelector(".tradeNote")?.textContent).not.toMatch(/Play for 1,000/);
 });
 

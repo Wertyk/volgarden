@@ -1,44 +1,8 @@
 import { type MarketView, SEASON_SECONDS, TRADE_SECONDS } from "@volgarden/domain";
-import { type Observation, type Plant, voidPending } from "./model";
+import { type Bed, moonPosition, type Stage } from "./geometry";
+import { type Observation, plate, voidPending } from "./model";
 
 type Pen = CanvasRenderingContext2D;
-const ink = "#26291e",
-  blue = "#224993",
-  paper = "#faf5e5",
-  red = "#b5351b",
-  moss = "#425d30";
-const tau = Math.PI * 2;
-function random(seed: number) {
-  let x = seed;
-  return () => {
-    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
-    return x / 4294967296;
-  };
-}
-function line(c: Pen, x: number, y: number, u: number, v: number) {
-  c.beginPath();
-  c.moveTo(x, y);
-  c.lineTo(u, v);
-  c.stroke();
-}
-function oval(c: Pen, x: number, y: number, rx: number, ry: number, fill: string) {
-  c.beginPath();
-  c.ellipse(x, y, rx, ry, 0, 0, tau);
-  c.fillStyle = fill;
-  c.fill();
-  c.stroke();
-}
-function path(c: Pen, d: string, fill?: string) {
-  const p = new Path2D(d);
-  if (fill) {
-    c.fillStyle = fill;
-    c.fill(p);
-  }
-  c.stroke(p);
-}
-function hatch(c: Pen, w: number, h: number, step: number) {
-  for (let i = -h; i < w; i += step) line(c, i, h, i + h, 0);
-}
 
 // Linear near zero, logarithmic for large moves. The same fixed scale draws
 // the history, the first live tick and the pen without rescaling earlier ink.
@@ -55,400 +19,1025 @@ export function drawingSecond(m: MarketView, reduced: boolean) {
   const last = Number(SEASON_SECONDS) - 1;
   // The meter keeps ticking after seasonSamples stops. A frozen feed stops
   // this sweep too. Only the callback can place the actual bell.
-  const sweep = reduced ? 0 : Math.cos(tau * (Number(m.meter.samples % 24n) / 24));
+  const sweep = reduced ? 0 : Math.cos(TAU * (Number(m.meter.samples % 24n) / 24));
   return Math.round((first + last - (last - first) * sweep) / 2);
+}
+
+export function stormStrength(ratio: number) {
+  const t = Math.max(0, Math.min(1, (ratio - 0.53) / 0.76));
+  return t * t * (3 - 2 * t);
+}
+
+const TAU = Math.PI * 2;
+const NIGHT = {
+  bg: "#0e131a",
+  deep: "#090d12",
+  line: "#ece3cc",
+  rain: "#a9c4e6",
+  petal: "#e4502a",
+  petal2: "#f4794c",
+  vein: "#5c160b",
+  glint: "#ffd9ad",
+  leaf: "#3d5238",
+  leafLine: "#b9cf95",
+  pad: "#48633c",
+  padLine: "#cfe0a6",
+  heart: "#f2b84e",
+  bolt: "#fff8e6",
+  trace: "#fff4d8",
+};
+const PAPER = {
+  bg: "#f8f1df",
+  deep: "#efe6cf",
+  line: "#1c1f19",
+  rain: "#2c4d8f",
+  petal: "#c93d1c",
+  petal2: "#e8643a",
+  vein: "#4a1207",
+  glint: "#ffe9c8",
+  leaf: "#7d8f5a",
+  leafLine: "#1f2a17",
+  pad: "#8a9a5c",
+  padLine: "#26331a",
+  heart: "#eeb454",
+  bolt: "#14160f",
+  trace: "#14160f",
+};
+type Palette = typeof NIGHT;
+function rnd(seed: number) {
+  let x = seed >>> 0;
+  return () => {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    return x / 4294967296;
+  };
+}
+function seg(c: Pen, x: number, y: number, u: number, v: number) {
+  c.beginPath();
+  c.moveTo(x, y);
+  c.lineTo(u, v);
+  c.stroke();
+}
+
+// One billow of an engraved cloud: solid ground, then burin arcs on the lit side.
+function billow(
+  c: Pen,
+  p: Palette,
+  x: number,
+  y: number,
+  r: number,
+  rand: () => number,
+  light: number,
+) {
+  c.globalAlpha = 1;
+  c.fillStyle = p.bg;
+  c.beginPath();
+  c.arc(x, y, r, 0, TAU);
+  c.fill();
+  c.strokeStyle = p.line;
+  const gap = 3.1;
+  for (let k = 0; k * gap < r * 0.86; k++) {
+    const q = r - k * gap;
+    const fade = 1 - (k * gap) / (r * 0.9);
+    c.lineWidth = 0.45 + 1.15 * fade;
+    c.globalAlpha = light * (0.16 + 0.8 * fade * fade);
+    let a = Math.PI * (0.98 + 0.1 * rand()) + k * 0.035;
+    const end = Math.PI * (1.83 + 0.1 * rand()) - k * 0.075;
+    c.beginPath();
+    while (a < end) {
+      const len = (14 + rand() * 46 * fade) / q;
+      c.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q);
+      c.arc(x, y, q, a, Math.min(end, a + len));
+      a += len + (1.5 + rand() * 7 * (1.15 - fade)) / q;
+    }
+    c.stroke();
+  }
+}
+function cloud(c: Pen, p: Palette, x: number, y: number, w: number, seed: number, light: number) {
+  const rand = rnd(seed);
+  const n = 6 + Math.round(w / 90);
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    const arch = Math.sin(Math.PI * u);
+    list.push([
+      x + (u - 0.5) * w,
+      y - arch * w * 0.11 * (0.7 + rand() * 0.6),
+      w * (0.075 + 0.075 * arch) * (0.75 + rand() * 0.5),
+    ]);
+  }
+  for (let i = 0; i < n; i++) {
+    const u = rand();
+    list.push([
+      x + (u - 0.5) * w * 0.8,
+      y + w * 0.02 - rand() * w * 0.05,
+      w * (0.07 + 0.05 * rand()),
+    ]);
+  }
+  list.sort((a, b) => a[1] - a[2] * 0.2 - (b[1] - b[2] * 0.2));
+  for (const [a, b, r] of list) billow(c, p, a, b, r, rand, light);
+  // flat base in long horizontal cuts
+  const base = y + w * 0.055;
+  c.fillStyle = p.bg;
+  c.globalAlpha = 1;
+  c.beginPath();
+  c.ellipse(x, base + w * 0.045, w * 0.53, w * 0.062, 0, 0, TAU);
+  c.fill();
+  c.strokeStyle = p.line;
+  for (let j = 0; j < w * 0.022; j++) {
+    const yy = base + j * 3.6;
+    const half = w * 0.5 * Math.sqrt(Math.max(0, 1 - (j / (w * 0.024)) ** 2));
+    let a = x - half;
+    while (a < x + half) {
+      const len = 16 + rand() * 70;
+      c.lineWidth = 0.5 + rand() * 0.6;
+      c.globalAlpha = light * (0.5 - j * 0.02) * (0.4 + rand() * 0.6);
+      seg(c, a, yy, Math.min(x + half, a + len), yy + (rand() - 0.5));
+      a += len + 5 + rand() * 26;
+    }
+  }
+}
+function moon(c: Pen, p: Palette, x: number, y: number, r: number, a: number) {
+  c.strokeStyle = p.line;
+  c.globalAlpha = a;
+  for (let i = 0; i < 96; i++) {
+    const g = (i / 96) * TAU;
+    const o = r * (i % 4 === 0 ? 2.5 : i % 2 ? 1.5 : 1.95);
+    c.lineWidth = i % 4 === 0 ? 1.1 : 0.7;
+    seg(
+      c,
+      x + Math.cos(g) * r * 1.22,
+      y + Math.sin(g) * r * 1.22,
+      x + Math.cos(g) * o,
+      y + Math.sin(g) * o,
+    );
+  }
+  c.fillStyle = p.line;
+  c.beginPath();
+  c.arc(x, y, r, 0, TAU);
+  c.fill();
+  c.save();
+  c.clip();
+  c.strokeStyle = p.bg;
+  for (let i = -r; i < r; i += 3) {
+    c.lineWidth = 0.4 + 1.5 * Math.max(0, (i + r * 0.2) / r);
+    seg(c, x - r, y + i, x + r, y + i - r * 0.35);
+  }
+  c.restore();
+}
+function hills(c: Pen, p: Palette, w: number, g: number, seed: number, amp: number) {
+  for (let j = 0; j < 4; j++) {
+    const rand = rnd(seed + j * 77);
+    const top = amp * (1 - j * 0.23);
+    const f = (x: number) =>
+      g -
+      top *
+        (0.58 +
+          0.2 * Math.cos(x / (210 - j * 22) + j * 1.9 + seed) +
+          0.13 * Math.cos(x / (87 - j * 9) + j) +
+          0.05 * Math.sin(x / 31 + j * 3));
+    c.globalAlpha = 1;
+    c.fillStyle = p.bg;
+    c.beginPath();
+    c.moveTo(0, g + 2);
+    for (let x = 0; x <= w + 4; x += 4) c.lineTo(x, f(x));
+    c.lineTo(w + 4, g + 2);
+    c.fill();
+    c.strokeStyle = p.line;
+    c.lineWidth = 0.9;
+    c.globalAlpha = 0.34 + j * 0.1;
+    c.beginPath();
+    for (let x = 0; x <= w + 4; x += 4) c.lineTo(x, f(x) + rand() * 1.4);
+    c.stroke();
+    for (let x = 0; x < w; x += 2.4 + rand() * 4) {
+      const y = f(x),
+        slope = f(x + 6) - y;
+      c.lineWidth = 0.5 + rand() * 0.5;
+      c.globalAlpha = (slope > 0 ? 0.42 : 0.13) * (0.6 + j * 0.13);
+      const l = 8 + rand() * (slope > 0 ? 34 : 14);
+      c.beginPath();
+      c.moveTo(x, y + 2);
+      c.quadraticCurveTo(x - l * 0.2, y + l * 0.55, x - l * 0.75, y + l);
+      c.stroke();
+      if (j === 1 && Math.cos(x / 96 + 1) > 0.45 && rand() > 0.35) {
+        const s = 7 + rand() * 20;
+        c.globalAlpha = 0.62;
+        c.lineWidth = 0.9;
+        seg(c, x, y + 2, x, y - s);
+        for (let q = 0; q < 8; q++) {
+          const k = q / 8;
+          seg(
+            c,
+            x - s * 0.26 * (1 - k),
+            y - s * k * 0.95 + 2,
+            x + s * 0.24 * (1 - k),
+            y - s * k * 0.95,
+          );
+        }
+      }
+    }
+  }
+}
+function turf(c: Pen, p: Palette, w: number, g: number, h: number, seed: number) {
+  const rand = rnd(seed);
+  c.globalAlpha = 1;
+  c.fillStyle = p.bg;
+  c.fillRect(0, g, w, h - g);
+  c.strokeStyle = p.line;
+  c.lineWidth = 1.4;
+  c.globalAlpha = 0.9;
+  c.beginPath();
+  for (let x = 0; x <= w; x += 6) c.lineTo(x, g + (rand() - 0.5) * 1.6);
+  c.stroke();
+  for (let y = g + 4, k = 0; y < h; y += 4 + k * 0.34, k++) {
+    let x = -rand() * 40;
+    while (x < w) {
+      const l = 10 + rand() * 70;
+      c.globalAlpha = Math.max(0, 0.5 - k * 0.028) * (0.5 + rand() * 0.5);
+      c.lineWidth = 0.5 + rand() * 0.8;
+      seg(c, x, y, x + l, y + (rand() - 0.5) * 2);
+      x += l + 6 + rand() * 40;
+    }
+  }
+}
+function grass(
+  c: Pen,
+  p: Palette,
+  w: number,
+  g: number,
+  seed: number,
+  tall: number,
+  density: number,
+) {
+  const rand = rnd(seed);
+  c.strokeStyle = p.leafLine;
+  for (let x = -6; x < w + 6; x += density * (0.4 + rand())) {
+    const s = 5 + rand() ** 3 * tall;
+    const b = (rand() - 0.5) * s * 0.7;
+    c.lineWidth = 0.6 + rand() * 0.9;
+    c.globalAlpha = 0.35 + rand() * 0.5;
+    c.beginPath();
+    c.moveTo(x, g + 2);
+    c.quadraticCurveTo(x, g - s * 0.6, x + b, g - s);
+    c.stroke();
+    if (s > tall * 0.62) {
+      for (let q = 0; q < 7; q++) {
+        const k = 0.5 + q * 0.07;
+        seg(c, x + b * k * k, g - s * k, x + b * k * k + (q % 2 ? 4 : -4), g - s * k - 5);
+      }
+    }
+  }
+}
+function leafAt(c: Pen, p: Palette, x: number, y: number, dir: number, s: number, tilt: number) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(tilt);
+  c.scale(dir, 1);
+  const L = new Path2D(
+    "M0 0 C" +
+      [
+        s * 0.1,
+        -s * 0.42,
+        s * 0.62,
+        -s * 0.56,
+        s,
+        -s * 0.42,
+        s * 0.78,
+        -s * 0.04,
+        s * 0.36,
+        s * 0.12,
+        0,
+        0,
+      ]
+        .map((n) => n.toFixed(1))
+        .join(" ") +
+      "Z",
+  );
+  c.globalAlpha = 1;
+  c.fillStyle = p.leaf;
+  c.fill(L);
+  c.strokeStyle = p.leafLine;
+  c.lineWidth = 1.1;
+  c.stroke(L);
+  c.beginPath();
+  c.moveTo(0, 0);
+  c.quadraticCurveTo(s * 0.42, -s * 0.2, s * 0.97, -s * 0.41);
+  c.stroke();
+  c.save();
+  c.clip(L);
+  c.lineWidth = 0.75;
+  for (let i = 1; i < 13; i++) {
+    const t = i / 13,
+      mx = s * 0.97 * t,
+      my = -s * 0.41 * t ** 1.15;
+    c.globalAlpha = 0.85;
+    seg(c, mx, my, mx + s * 0.16, my - s * 0.26);
+    c.globalAlpha = 0.5;
+    seg(c, mx, my, mx + s * 0.2, my + s * 0.12);
+  }
+  c.restore();
+  c.restore();
+}
+function poppy(
+  c: Pen,
+  p: Palette,
+  x: number,
+  g: number,
+  h: number,
+  lean: number,
+  open: number,
+  seed: number,
+  r: number,
+) {
+  const rand = rnd(seed);
+  const hx = x + lean * h,
+    hy = g - h * (1 - 0.35 * lean * lean);
+  const at = (t: number) => [
+    (1 - t) * (1 - t) * x + 2 * (1 - t) * t * (x + lean * h * 0.12) + t * t * hx,
+    (1 - t) * (1 - t) * g + 2 * (1 - t) * t * (g - h * 0.62) + t * t * hy,
+  ];
+  c.globalAlpha = 1;
+  c.lineCap = "round";
+  for (const [lw, col] of [
+    [r * 0.13 + 2, p.leafLine],
+    [Math.max(0.5, r * 0.13 - 0.6), p.leaf],
+  ] as const) {
+    c.strokeStyle = col;
+    c.lineWidth = lw;
+    c.beginPath();
+    c.moveTo(x, g);
+    c.quadraticCurveTo(x + lean * h * 0.12, g - h * 0.62, hx, hy);
+    c.stroke();
+  }
+  for (let j = 0; j < 4; j++) {
+    const [lx, ly] = at(0.1 + j * 0.17);
+    leafAt(
+      c,
+      p,
+      lx,
+      ly,
+      j % 2 ? 1 : -1,
+      r * (1.12 - j * 0.15) * (0.85 + rand() * 0.3),
+      -0.1 + rand() * 0.3,
+    );
+  }
+  c.save();
+  c.translate(hx, hy);
+  c.rotate(lean * 1.15);
+  c.scale(1, 0.8 + 0.12 * open);
+  for (let ring = 0; ring < 2; ring++) {
+    const n = ring ? 6 : 9,
+      R = r * (ring ? 0.7 : 1) * (0.72 + 0.28 * open);
+    for (let j = 0; j < n; j++) {
+      c.save();
+      c.rotate((j / n) * TAU + ring * 0.33 + (rand() - 0.5) * 0.12);
+      const k = 0.9 + rand() * 0.2,
+        W = R * (ring ? 0.5 : 0.45);
+      const P = new Path2D(
+        "M0 0 C" +
+          [-W * 0.5, -R * 0.2, -W * 1.15, -R * 0.72 * k, -W * 0.5, -R * 0.97 * k]
+            .map((v) => v.toFixed(1))
+            .join(" ") +
+          " Q" +
+          [-W * 0.2, -R * 1.06 * k, 0, -R * 0.95 * k].map((v) => v.toFixed(1)).join(" ") +
+          " Q" +
+          [W * 0.25, -R * 1.08 * k, W * 0.55, -R * 0.95 * k].map((v) => v.toFixed(1)).join(" ") +
+          " C" +
+          [W * 1.15, -R * 0.7 * k, W * 0.5, -R * 0.2, 0, 0].map((v) => v.toFixed(1)).join(" ") +
+          "Z",
+      );
+      c.globalAlpha = 1;
+      c.fillStyle = (j + ring) % 3 ? p.petal : p.petal2;
+      c.fill(P);
+      c.strokeStyle = p.vein;
+      c.lineWidth = 1.1;
+      c.stroke(P);
+      c.save();
+      c.clip(P);
+      for (let i = -6; i <= 6; i++) {
+        const e = i / 6;
+        c.lineWidth = 0.8;
+        c.strokeStyle = i % 3 === 0 ? p.glint : p.vein;
+        c.globalAlpha = i % 3 === 0 ? 0.85 : 0.62;
+        const from = 0.2 + rand() * 0.14,
+          to = 0.62 + rand() * 0.34;
+        c.beginPath();
+        c.moveTo(e * W * 0.35 * from * 2, -R * from);
+        c.quadraticCurveTo(e * W * 1.05, -R * (from + to) * 0.52, e * W * 0.92, -R * to);
+        c.stroke();
+      }
+      c.restore();
+      c.restore();
+    }
+  }
+  c.globalAlpha = 1;
+  c.fillStyle = p.heart;
+  c.strokeStyle = p.vein;
+  c.lineWidth = 1.1;
+  c.beginPath();
+  c.arc(0, 0, r * 0.2, 0, TAU);
+  c.fill();
+  c.stroke();
+  c.fillStyle = p.vein;
+  for (let i = 0; i < 42; i++) {
+    const a = i * 2.4,
+      q = Math.sqrt(i / 42) * r * 0.17;
+    c.beginPath();
+    c.arc(Math.cos(a) * q, Math.sin(a) * q, Math.max(0.6, r * 0.013), 0, TAU);
+    c.fill();
+  }
+  c.strokeStyle = p.heart;
+  c.lineWidth = 1;
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * TAU;
+    seg(
+      c,
+      Math.cos(a) * r * 0.22,
+      Math.sin(a) * r * 0.22,
+      Math.cos(a) * r * (0.3 + (i % 3) * 0.03),
+      Math.sin(a) * r * (0.3 + (i % 3) * 0.03),
+    );
+  }
+  c.restore();
+}
+function cactus(
+  c: Pen,
+  p: Palette,
+  x: number,
+  g: number,
+  h: number,
+  lean: number,
+  seed: number,
+  arms: number,
+) {
+  const rand = rnd(seed);
+  const pad = (px: number, py: number, len: number, ang: number, wid: number) => {
+    c.save();
+    c.translate(px, py);
+    c.rotate(ang);
+    const E = new Path2D();
+    E.ellipse(0, -len / 2, wid, len / 2, 0, 0, TAU);
+    c.globalAlpha = 1;
+    c.fillStyle = p.pad;
+    c.fill(E);
+    c.save();
+    c.clip(E);
+    for (let i = -7; i <= 7; i++) {
+      const e = i / 7;
+      c.strokeStyle = e > 0.1 ? p.bg : p.padLine;
+      c.globalAlpha = e > 0.1 ? 0.75 : 0.8;
+      c.lineWidth = e > 0.1 ? 1.5 : 0.9;
+      c.beginPath();
+      c.moveTo(e * wid * 0.25, 0);
+      c.quadraticCurveTo(e * wid * 2, -len * 0.5, e * wid * 0.25, -len);
+      c.stroke();
+    }
+    c.restore();
+    c.globalAlpha = 1;
+    c.strokeStyle = p.padLine;
+    c.lineWidth = 1.3;
+    c.stroke(E);
+    c.lineWidth = 0.9;
+    for (let i = 0; i < len / 7; i++) {
+      const t = (i + 0.6) / (len / 7 + 0.4),
+        s = ((i % 3) - 1) * wid * Math.sin(t * Math.PI) * 0.72;
+      for (let q = -1; q <= 1; q++)
+        seg(c, s, -len * t, s + q * 4.4, -len * t - 5 + Math.abs(q) * 2);
+    }
+    c.restore();
+  };
+  c.save();
+  c.translate(x, g);
+  c.rotate(lean * 0.35);
+  const w = h * 0.135;
+  pad(0, 3, h * 0.62, 0, w);
+  for (let i = 0; i < arms; i++) {
+    const d = i % 2 ? -1 : 1;
+    pad(
+      d * w * 0.62,
+      -h * (0.24 + 0.1 * i),
+      h * (0.34 + rand() * 0.12),
+      d * (0.5 + rand() * 0.3),
+      w * 0.74,
+    );
+  }
+  pad(0, -h * 0.52, h * 0.48, (rand() - 0.5) * 0.3, w * 0.86);
+  c.globalAlpha = 1;
+  for (let i = -1; i <= 1; i++) {
+    c.fillStyle = p.petal2;
+    c.strokeStyle = p.vein;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.ellipse(i * h * 0.03, -h * 1.02 + Math.abs(i) * 4, h * 0.024, h * 0.045, i * 0.5, 0, TAU);
+    c.fill();
+    c.stroke();
+  }
+  c.restore();
+}
+function jag(x0: number, y0: number, x1: number, y1: number, rand: () => number, rough: number) {
+  let pts = [
+    [x0, y0],
+    [x1, y1],
+  ];
+  let d = rough;
+  while (pts.length < 65) {
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i],
+        b = pts[i + 1];
+      out.push(a, [
+        (a[0] + b[0]) / 2 + (rand() - 0.5) * d,
+        (a[1] + b[1]) / 2 + (rand() - 0.5) * d * 0.4,
+      ]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+    d *= 0.56;
+  }
+  return pts;
+}
+function strike(
+  c: Pen,
+  p: Palette,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  seed: number,
+  size: number,
+) {
+  const rand = rnd(seed),
+    main = jag(x0, y0, x1, y1, rand, size * 0.34);
+  c.strokeStyle = p.bolt;
+  c.lineCap = "butt";
+  // engraved glow: short cuts thrown off the bolt
+  for (let i = 0; i < main.length; i += 1)
+    for (let q = 0; q < 5; q++) {
+      const [x, y] = main[i],
+        a = rand() * TAU,
+        from = 12 + rand() * 20,
+        l = 10 + rand() * size * 0.13;
+      c.globalAlpha = 0.16 + rand() * 0.4;
+      c.lineWidth = 0.6 + rand() * 0.8;
+      seg(
+        c,
+        x + Math.cos(a) * from,
+        y + Math.sin(a) * from,
+        x + Math.cos(a) * (from + l),
+        y + Math.sin(a) * (from + l),
+      );
+    }
+  const draw = (pts: number[][], w0: number, w1: number) => {
+    c.globalAlpha = 1;
+    c.lineJoin = "miter";
+    for (let i = 0; i < pts.length - 1; i++) {
+      c.lineWidth = w0 + ((w1 - w0) * i) / pts.length;
+      c.beginPath();
+      c.moveTo(pts[i][0], pts[i][1]);
+      c.lineTo(pts[i + 1][0], pts[i + 1][1]);
+      c.stroke();
+    }
+  };
+  c.lineCap = "round";
+  for (let b = 0; b < 5; b++) {
+    const s = main[8 + Math.floor(rand() * 40)],
+      dir = rand() > 0.5 ? 1 : -1;
+    draw(
+      jag(
+        s[0],
+        s[1],
+        s[0] + dir * size * (0.14 + rand() * 0.26),
+        s[1] + size * (0.16 + rand() * 0.22),
+        rand,
+        size * 0.12,
+      ),
+      2.6,
+      0.5,
+    );
+  }
+  draw(main, 8, 4.5);
+}
+function layer(w: number, h: number, dpr: number, draw: (pen: Pen) => void) {
+  const k = document.createElement("canvas");
+  k.width = Math.round(w * dpr);
+  k.height = Math.round(h * dpr);
+  const c = k.getContext("2d");
+  if (!c) throw Error("Canvas unavailable");
+  c.scale(dpr, dpr);
+  draw(c);
+  return k;
+}
+
+function landscape(c: Pen, p: Palette, stage: Stage, pw: number, warming: boolean) {
+  const { width: w, height: h, ground: g, plot } = stage,
+    small = w < 700;
+  c.fillStyle = p.bg;
+  c.fillRect(0, 0, w, h);
+  const rand = rnd(91);
+  c.fillStyle = p.line;
+  for (let i = 0; i < w * 0.14 * (1 - pw); i++) {
+    c.globalAlpha = 0.25 + rand() * 0.6;
+    const r = 0.5 + rand() * 0.9;
+    c.beginPath();
+    c.arc(rand() * w, rand() * g * 0.72, r, 0, TAU);
+    c.fill();
+  }
+  if (pw < 0.75) {
+    const { x, y, r } = moonPosition(stage);
+    if (r > 0) moon(c, p, x, y, r, Math.min(1, 1.5 - pw * 1.6));
+  }
+  const n = Math.round((small ? 3 : 4) + pw * (small ? 4 : 8));
+  const cr = rnd(1207);
+  for (let i = 0; i < n; i++) {
+    const cw = (small ? 190 : 330) * (0.8 + cr() * 0.9) * (0.75 + pw * 0.45);
+    const x = w * (((i * 0.381 + 0.09 + cr() * 0.08) % 1.08) - 0.02),
+      y = g * (0.03 + (i % 3) * 0.085 + cr() * 0.05) + (1 - pw) * 18;
+    cloud(c, p, x, y, cw, 300 + i * 41, 0.42 + pw * 0.5);
+  }
+  // far rain curtains
+  c.strokeStyle = p.rain;
+  for (let i = 0; i < w * 0.75 * pw; i++) {
+    const x = rand() * w,
+      y = g * (0.26 + rand() * 0.2),
+      l = g * (0.16 + rand() * 0.34);
+    c.globalAlpha = 0.07 + rand() * 0.16;
+    c.lineWidth = 0.8;
+    seg(c, x, y, x - l * 0.3, y + l);
+  }
+  hills(c, p, w, g, 7, g * (small ? 0.2 : 0.27));
+  turf(c, p, w, g, h, 33);
+  grass(c, p, w, g, 51, small ? 22 : 34, 3.4);
+  c.globalAlpha = 1;
+
+  grass(c, p, w, g + 6, 87, small ? 20 : 30, small ? 7 : 6);
+  const s = small ? 0.5 : Math.min(1, Math.max(0.6, g / 640));
+  for (const [x, dir] of [
+    [-14, 1],
+    [w + 14, -1],
+  ])
+    for (let i = 0; i < 5; i++)
+      leafAt(c, p, x, g + 16 + i * 5, dir, (150 - i * 18) * s, dir * (-1.05 + i * 0.33));
+  c.globalAlpha = 1;
+
+  if (!plot.h) return;
+  const { x: pad, y: top, h: height } = plot,
+    mid = top + height / 2,
+    end = pad + plot.w,
+    lock = pad + 0.75 * plot.w;
+  c.globalAlpha = 0.82;
+  c.fillStyle = p.bg;
+  c.fillRect(pad, top, end - pad, height);
+  c.globalAlpha = 1;
+  c.strokeStyle = p.line;
+  c.lineWidth = 0.7;
+  c.globalAlpha = 0.16;
+  for (let s = 5; s < 120; s += 5) {
+    const x = pad + (s / 120) * (end - pad);
+    seg(c, x, top, x, top + height);
+  }
+  if (!warming) {
+    c.save();
+    c.beginPath();
+    c.rect(lock, top, end - lock, height);
+    c.clip();
+    c.globalAlpha = 0.3;
+    for (let x = lock - height; x < end; x += 8) seg(c, x, top + height, x + height, top);
+    c.restore();
+  }
+  c.globalAlpha = 0.9;
+  c.lineWidth = 1;
+  for (const y of [top, top + height]) {
+    seg(c, pad, y, end, y);
+    for (let s = 0; s <= 120; s++) {
+      const x = pad + (s / 120) * (end - pad),
+        l = s % 15 ? (s % 5 ? 3 : 5) : 9;
+      c.globalAlpha = s % 15 ? 0.45 : 0.95;
+      seg(c, x, y, x, y + (y === top ? l : -l));
+    }
+    c.globalAlpha = 0.9;
+  }
+  if (!warming) {
+    c.globalAlpha = 0.8;
+    c.setLineDash([4, 5]);
+    seg(c, lock, top, lock, top + height);
+    c.setLineDash([]);
+  }
+  c.globalAlpha = 0.28;
+  seg(c, pad, mid, end, mid);
+}
+// Keep each drop's speed and trajectory, but batch strokes of similar
+// weight and brightness. Only the positions change on a new sample.
+function rainField(w: number, g: number) {
+  type Drop = { index: number; x: number; y: number; length: number; speed: number };
+  const groups = Array.from({ length: 12 }, (): Drop[] => []);
+  const random = rnd(548);
+  const count = (w * g) / 2600;
+  const span = w + 200;
+  for (let index = 0; index < Math.round(count); index++) {
+    const z = 0.5 + random() * 0.9;
+    const length = (16 + random() * 34) * z;
+    const y = random() * (g + length);
+    const x = random() * span;
+    const weight = Math.floor((z - 0.5) / 0.3);
+    const brightness = Math.floor(random() * 4);
+    groups[weight * 4 + brightness].push({ index, x, y, length, speed: 0.5 + z * 0.75 });
+  }
+  return (c: Pen, p: Palette, strength: number, time: number) => {
+    if (strength <= 0.15) return;
+    const visible = Math.round(count * strength);
+    c.strokeStyle = p.rain;
+    c.lineCap = "round";
+    for (const [i, drops] of groups.entries()) {
+      if (!drops.length || drops[0].index >= visible) continue;
+      const z = 0.65 + Math.floor(i / 4) * 0.3;
+      c.globalAlpha = (0.2 + ((i % 4) + 0.5) * 0.105) * (0.55 + z * 0.4);
+      c.lineWidth = 0.7 + z * 0.7;
+      c.beginPath();
+      for (const drop of drops) {
+        if (drop.index >= visible) break;
+        const distance = time * drop.speed;
+        const y = ((drop.y + distance) % (g + drop.length)) - drop.length;
+        const x = ((((drop.x - distance * 0.3) % span) + span) % span) - 30;
+        c.moveTo(x, y);
+        c.lineTo(x - drop.length * 0.3, y + drop.length);
+      }
+      c.stroke();
+    }
+    c.globalAlpha = 1;
+  };
+}
+
+// A repeated checkpoint can also be a real, flat second. Only cut out
+// carried checkpoints when the coverage count accounts for every one.
+export function priceGaps(m: MarketView) {
+  const gaps: { start: number; end: number }[] = [];
+  let missing = m.filled - m.coveredSeconds;
+  if (missing > 0) {
+    for (let i = 1; i < m.filled; i++) {
+      const a = m.checkpoints[i - 1],
+        b = m.checkpoints[i];
+      if (a.price !== b.price || a.sumSq !== b.sumSq) continue;
+      missing--;
+      const last = gaps.at(-1);
+      if (last?.end === i) last.end++;
+      else gaps.push({ start: i, end: i + 1 });
+    }
+    if (missing !== 0) gaps.length = 0;
+  }
+  const elapsed = Math.min(120, Number(m.lastAt - m.openedAt));
+  if (m.seasonId && elapsed > m.filled) gaps.push({ start: m.filled, end: elapsed });
+  return gaps;
 }
 
 export function drawStrip(
   c: Pen,
   w: number,
   h: number,
-  tape: Observation | undefined,
+  tape: Observation,
   reduced: boolean,
-  flash: number,
+  p = NIGHT,
 ) {
-  const middle = h * 0.53;
-  const points = tape?.points ?? [];
-  const tip = points.at(-1);
+  const { market: m, points } = tape;
+  const result = m.results.find((r) => r.seasonId === m.seasonId);
   const x = (second: number) => (second * w) / 120;
-  const result = tape?.market.results.find((r) => r.seasonId === tape.market.seasonId);
+  const y = (move: number) => h * 0.5 - h * 0.445 * deflection(move);
+  const tip = points.at(-1);
   c.save();
-  c.fillStyle = "#fffcf15e";
-  c.fillRect(0, 0, w, h);
-  c.lineWidth = 0.55;
-  const warming = tape?.market.seasonId === 0n;
-  const samples = warming ? tape.market.meter.samples : (tape?.market.seasonSamples ?? 0n);
-  const scroll = reduced ? 0 : Number(samples % 100n) / 100;
-  for (let i = 0; i < 130; i++) {
-    c.strokeStyle = i % 10 ? "#59574132" : "#59574166";
-    line(c, x(i - scroll * 10), 0, x(i - scroll * 10), h);
-  }
-  c.strokeStyle = "#5957413d";
-  for (let i = -5; i < 6; i++) line(c, 0, middle + (i * h) / 9, w, middle + (i * h) / 9);
-  if (!warming) {
-    c.save();
-    c.translate(w * 0.75, 0);
-    c.beginPath();
-    c.rect(0, 0, w / 4, h);
-    c.clip();
-    c.fillStyle = "#83765012";
-    c.fillRect(0, 0, w / 4, h);
-    c.strokeStyle = "#62583952";
-    hatch(c, w / 4, h, 7);
-    c.restore();
-    c.strokeStyle = "#504c3c";
-    c.setLineDash([4, 3]);
-    line(c, w * 0.75, 0, w * 0.75, h);
-    c.setLineDash([]);
-  }
-  line(c, 0, middle, w, middle);
-  c.lineWidth = 1;
-  for (let i = 0; i <= 120; i++) {
-    const notch = i % 5 ? 3 : i % 15 ? 6 : 9;
-    line(c, x(i), 0, x(i), notch);
-    line(c, x(i), h, x(i), h - notch);
-  }
-  if (!tip) {
-    c.restore();
-    return;
-  }
-  const y = (r: number) => middle - h * 0.445 * deflection(r);
-  c.strokeStyle = blue;
-  c.lineWidth = w < 500 ? 1.35 : 1.75;
+  c.strokeStyle = p.trace;
+  c.lineWidth = w < 700 ? 1.6 : 2.3;
   c.lineJoin = "round";
   c.beginPath();
-  c.moveTo(warming ? x(points[0].second) : 0, middle);
+  c.moveTo(m.seasonId === 0n && tip ? x(points[0].second) : 0, h * 0.5);
+  const closing =
+    result && !result.void ? points.findLast((point) => point.second < result.bell + 1) : undefined;
   for (const point of points) {
     c.lineTo(x(point.second), y(point.move));
+    if (point === closing && result) c.lineTo(x(result.bell + 1), y(point.move));
   }
   c.stroke();
-  if (!result) {
-    const drawing = tape ? drawingSecond(tape.market, reduced) : null;
-    const end = x(drawing ?? tip.second);
-    const penY = drawing === null ? y(tip.move) : h * 0.42;
-    if (drawing !== null) {
-      c.save();
-      c.strokeStyle = red;
-      c.lineWidth = 1;
-      c.setLineDash([2, 3]);
-      line(c, end, penY + 4, end, h);
-      const label = reduced ? "90–119s" : `${drawing}s`;
-      c.font = "600 12px Plex, monospace";
-      c.textAlign = "center";
-      const half = c.measureText(label).width / 2 + 5;
-      const center = Math.min(w - half, Math.max(x(90) + half, end));
-      c.fillStyle = paper;
-      c.fillRect(center - half, h * 0.72 - 10, half * 2, 20);
-      c.fillStyle = red;
-      c.fillText(label, center, h * 0.72 + 4);
-      c.restore();
-    }
-    c.save();
-    c.translate(end, penY);
-    c.lineWidth = 1.5;
-    c.strokeStyle = drawing === null ? blue : red;
-    oval(c, 0, 0, 4, 4, paper);
-    oval(c, 0, 0, 1.8, 1.8, drawing === null ? blue : red);
-    c.rotate(drawing !== null ? -0.38 : end > w * 0.9 ? -0.66 : 0.66);
-    c.strokeStyle = ink;
-    path(c, "M0 -3 L-6 -19 L-4 -28 H4 L6 -19 Z", paper);
-    line(c, 0, -3, 0, -18);
-    oval(c, 0, -17, 1.4, 1.4, ink);
-    path(c, "M-5 -27 H5 V-250 H-5 Z", ink);
-    c.strokeStyle = paper;
+  for (const gap of priceGaps(m)) {
+    const a = x(gap.start),
+      b = x(gap.end);
+    c.fillStyle = p.bg;
+    c.fillRect(a, 1, b - a, h - 2);
+    c.strokeStyle = p.line;
     c.lineWidth = 1;
-    line(c, -2.5, -35, -2.5, -250);
-    for (let i = 29; i < 34; i += 2) line(c, -5, -i, 5, -i);
-    c.restore();
-  } else if (!result.void) {
-    c.translate(x(result.bell + 1), 0);
-    c.strokeStyle = red;
-    c.lineWidth = 1.7;
-    line(c, 0, 0, 0, h);
-    c.scale(1 + flash, 1);
-    path(
-      c,
-      `M0 0 L-14 ${h * 0.32} L-3 ${h * 0.31} L-10 ${h * 0.58} L13 ${h * 0.2} L2 ${h * 0.22} L11 0Z`,
-      flash ? paper : red,
-    );
+    c.setLineDash([2, 7]);
+    for (const f of [0.25, 0.5, 0.75]) seg(c, a, h * f, b, h * f);
+    c.setLineDash([]);
   }
-  c.restore();
-}
-
-// Hills, field boundaries, coppices and individual grass blades. Render once per resize.
-export function landscape(c: Pen, w: number, h: number) {
-  const rand = random(759);
-  const ground = h - 24;
-  c.save();
-  c.strokeStyle = ink;
-  c.lineWidth = 0.65;
-  for (let j = 0; j < 3; j++) {
-    c.globalAlpha = 0.37 + j * 0.08;
-    const hill = (x: number) =>
-      ground -
-      h *
-        (0.33 -
-          j * 0.097 +
-          0.07 * Math.cos(x / 73 + j * 2) +
-          0.052 * Math.cos(x / 37 + j) +
-          0.024 * Math.sin(x / 15 + 2 * j));
+  const drawing = drawingSecond(m, reduced);
+  c.fillStyle = p.petal2;
+  c.strokeStyle = p.petal2;
+  if (result && !result.void) {
+    const bx = x(result.bell + 1);
+    const by = y(closing?.move ?? 0);
+    c.translate(bx, 0);
     c.beginPath();
-    c.moveTo(-2, ground);
-    for (let x = -2; x < w + 4; x += 2) c.lineTo(x, hill(x) + rand() * 1.7);
-    c.lineTo(w + 2, ground);
-    c.fillStyle = paper;
+    c.arc(0, by, 7, 0, TAU);
     c.fill();
-    c.stroke();
-    for (let x = 0; x < w; x += 1 + rand() * 2.5) {
-      const y = hill(x);
-      if (hill(x + 4) > y) line(c, x, y + 2, x - 6, y + 5 + rand() * 7);
-      if (j === 1 && Math.cos(x / 52) > 0.12) {
-        const size = 2 + rand() * 10;
-        line(c, x, y, x, y - size);
-        for (let l = 0; l < 4; l++)
-          line(c, x - size * 0.19, y - l * size * 0.18, x + size * 0.12, y - l * size * 0.18 - 0.6);
-      }
-    }
-  }
-  c.globalAlpha = 0.62;
-  for (let x = 0; x < w; x += rand() * 5 + 1) {
-    const size = rand() ** 3 * 16 + 3;
-    c.strokeStyle = moss;
-    const u = x + rand() * 10 - 5;
-    line(c, x, ground, u, ground - size);
-    if (size > 13) {
-      for (let j = 0; j < 5; j++)
-        line(c, u + (j % 2 ? 2 : -2), ground - size + j * 1.6, u, ground - size + j * 1.6 + 2);
-    }
-    line(c, x, ground, x - 4, ground - rand() * 6);
-  }
-  c.strokeStyle = ink;
-  c.globalAlpha = 1;
-  line(c, 0, ground, w, ground);
-  for (let x = 0; x < w; x += rand() * 3) {
-    c.lineWidth = rand() * 0.65 + 0.2;
-    line(c, x, ground, x - 5, ground + rand() * 5);
-  }
-  c.restore();
-}
-// Ease into rain as the realised sigma approaches the line.
-export function stormStrength(ratio: number) {
-  const t = Math.max(0, Math.min(1, (ratio - 0.53) / 0.76));
-  return t * t * (3 - 2 * t);
-}
-
-function sun(c: Pen, x: number, y: number) {
-  c.save();
-  c.translate(x, y);
-  c.strokeStyle = "#925520";
-  c.lineWidth = 0.9;
-  for (let i = 0; i < 48; i++) {
-    c.rotate(tau / 48);
-    line(c, 14, 0, i % 2 ? 19 : i % 4 ? 25 : 31, 0);
-  }
-  oval(c, 0, 0, 11, 11, "#f2cd84");
-  c.clip();
-  c.lineWidth = 0.65;
-  for (let i = 0; i < 22; i += 2.8) line(c, -14, 17 - i, 14, 9 - i);
-  c.restore();
-}
-
-export function weather(c: Pen, w: number, h: number, strength: number) {
-  c.save();
-  c.globalAlpha = (1 - strength) ** 2;
-  sun(c, Math.max(66, w * 0.14), 33);
-  // Cross-hatch the top of the cloud bank.
-  const rand = random(619);
-  for (let x = -24; x < w + 48; x += 2.7) {
-    const depth = h * (0.25 + 0.08 * Math.cos(x / 54) + 0.04 * Math.sin(x / 19));
-    const y = depth * (0.6 + 0.4 * strength) + rand() * 7;
-    c.globalAlpha = 0.56 * strength;
-    c.strokeStyle = blue;
-    c.lineWidth = 0.85;
-    line(c, x, 0, x - y * 0.65, y);
-    c.globalAlpha = 0.46 * strength;
-    c.strokeStyle = ink;
-    line(c, x, 0, x + y * 0.28, y * 0.46);
-  }
-  c.restore();
-}
-
-// Draw a separate foreground pass so that rain also falls across the plants.
-export function rain(c: Pen, w: number, h: number, strength: number, tick: number) {
-  if (!strength) return;
-  const rand = random(548);
-  const ground = h - 24;
-  c.save();
-  c.beginPath();
-  c.rect(0, 0, w, ground);
-  c.clip();
-  c.strokeStyle = blue;
-  for (let i = 0; i < (w * ground) / 245; i++) {
-    const length = 7 + rand() * 14;
-    const slope = 0.48 + rand() * 0.24;
-    const travel = tick * (5 + length * 0.26);
-    const y = ((rand() * (ground + length) + travel) % (ground + length)) - length;
-    const x = (rand() * (w + 20) - ((travel * slope) % (w + 20)) + w + 20) % (w + 20);
-    c.globalAlpha = strength * (0.32 + rand() * 0.47);
-    c.lineWidth = i % 4 ? 0.9 : 1.25;
-    line(c, x, y, x - length * slope, y + length);
-  }
-  c.restore();
-}
-
-function leaf(c: Pen, x: number, y: number, direction: number, size: number) {
-  c.save();
-  c.translate(x, y);
-  c.scale(direction * size, size);
-  c.lineWidth = 0.85;
-  path(c, "M0 0 Q7 -19 29 -15 Q19 2 0 0Z", "#839061");
-  path(c, "M0 0 Q12 -10 28 -15");
-  c.lineWidth = 0.58;
-  for (let i = 4; i < 23; i += 2.7) {
-    const a = 4 * Math.sin((i / 26) * Math.PI);
-    line(c, i, -i * 0.58 - 1, i + 1, -i * 0.58 - a - 2);
-    line(c, i, -i * 0.58 - 1, i + a, -i * 0.58 + 0.4);
-  }
-  c.restore();
-}
-
-function flower(c: Pen, plant: Plant, height: number, bend: number, open: number) {
-  const { seed, petals } = plant.shape;
-  const rand = random(seed);
-  const head = bend * height;
-  const rise = height * (1 - 0.6 * bend * bend);
-  const stem = `M0 0 Q0 ${-height * 0.55} ${head} ${-rise}`;
-  c.lineWidth = 3.4;
-  path(c, stem);
-  c.strokeStyle = "#98a075";
-  c.lineWidth = 1.2;
-  path(c, stem);
-  c.strokeStyle = ink;
-  for (let j = 0; j < 4; j++) {
-    const t = 0.14 + j * 0.16;
-    leaf(
-      c,
-      head * t * t,
-      -height * 1.1 * t * (1 - t) - rise * t * t,
-      j % 2 ? 1 : -1,
-      0.68 + rand() * 0.42 - j * 0.045,
-    );
-  }
-  c.save();
-  c.translate(head, -rise);
-  c.rotate(bend * 1.6 + 0.04);
-  c.scale(0.39 + 0.78 * open, 0.62 + 0.46 * open);
-  c.lineWidth = 0.9;
-  for (let j = 0; j < petals; j++) {
-    c.rotate(tau / petals);
-    c.save();
-    c.scale(0.78 + rand() * 0.42, 0.88 + rand() * 0.23);
-    path(
-      c,
-      "M0 0 C-5 -4 -12 -18 -6 -22 Q-4 -25 -1 -23 Q2 -26 5 -23 C12 -19 5 -4 0 0Z",
-      j % 3 ? "#d9502c" : "#ee7043",
-    );
-    c.lineWidth = 0.48;
-    for (let i = -2; i <= 2; i++) {
-      c.strokeStyle = i % 2 ? "#7a2816" : "#ffe3af";
-      path(c, `M0 -4 Q${i * 2.7} -13 ${i * 2.2} ${-16 - rand() * 6}`);
-    }
     c.restore();
+    return { x: bx, y: by };
   }
-  oval(c, 0, 0, 7, 6, "#eeb454");
-  c.lineWidth = 0.8;
-  for (let i = 0; i < 37; i++) {
-    const angle = i * 2.4,
-      r = Math.sqrt(i);
-    oval(c, Math.cos(angle) * r, Math.sin(angle) * r * 0.8, 0.58, 0.55, ink);
-  }
-  c.restore();
-}
-function cactus(c: Pen, plant: Plant, height: number, bend: number) {
-  const rand = random(plant.shape.seed);
-  c.save();
-  c.rotate(bend * 0.45);
-  function pad(x: number, y: number, len: number, angle: number, width: number) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(angle);
-    c.lineWidth = 1.1;
-    oval(c, 0, -len / 2, width, len / 2, "#86935a");
-    c.save();
-    c.clip();
-    for (let i = -width; i <= width; i += 2) {
-      c.strokeStyle = i > 0 ? "#364925" : "#d6d39b";
-      c.lineWidth = i > 0 ? 0.85 : 0.7;
-      path(c, `M0 0 Q${i * 1.9} ${-len * 0.4} 0 ${-len}`);
+  if (drawing !== null) {
+    const sx = x(drawing + 0.5);
+    c.lineWidth = 2.5;
+    if (!reduced) seg(c, sx, 0, sx, h);
+    const label = reduced ? "90–119s" : `${drawing}s`;
+    c.font = "600 12px Plex,monospace";
+    c.textAlign = "center";
+    const center = Math.min(w - 32, Math.max(w * 0.75 + 32, sx));
+    c.fillStyle = p.bg;
+    c.fillRect(center - 32, h * 0.72 - 12, 64, 22);
+    c.fillStyle = p === PAPER ? "#a63217" : "#ff8b60";
+    c.fillText(label, center, h * 0.72 + 4);
+  } else if (tip) {
+    const nx = x(tip.second),
+      ny = y(tip.move);
+    c.beginPath();
+    c.arc(nx, ny, w < 700 ? 4 : 6, 0, TAU);
+    c.fill();
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * TAU;
+      c.globalAlpha = 0.8;
+      c.lineWidth = 1;
+      seg(
+        c,
+        nx + Math.cos(a) * 10,
+        ny + Math.sin(a) * 10,
+        nx + Math.cos(a) * (i % 2 ? 15 : 20),
+        ny + Math.sin(a) * (i % 2 ? 15 : 20),
+      );
     }
-    c.restore();
-    for (let j = 0; j < 14; j++) {
-      const t = (j + 0.5) / 14;
-      const dx = ((j % 3) - 1) * width * Math.sin(t * Math.PI) * 0.9;
-      c.lineWidth = 0.9;
-      oval(c, dx, -len * t, 1, 1, "#e6d197");
-      line(c, dx, -len * t, dx + (dx >= 0 ? 2 : -2), -len * t - 3);
-    }
-    c.restore();
-  }
-  const half = height * 0.56;
-  pad(0, 1, half, 0, 14);
-  for (let i = 0; i < plant.shape.branches - 1; i++) {
-    const dir = i % 2 ? -1 : 1;
-    pad(
-      dir * 7,
-      -half * (0.42 + 0.13 * i),
-      height * (0.35 + rand() * 0.16),
-      dir * (0.53 + rand() * 0.35),
-      10,
-    );
-  }
-  const tilt = rand() * 0.44 - 0.22;
-  pad(0, -half * 0.86, height * 0.54, tilt, 13);
-  c.translate(Math.sin(tilt) * height * 0.54, -height);
-  for (let i = -1; i <= 1; i++) oval(c, 3 * i, -1 + Math.abs(i) * 2, 2.4, 4, "#d6522f");
-  c.restore();
-}
-
-function shadow(c: Pen, length: number, strength: number) {
-  c.save();
-  c.globalAlpha = 0.84 * (1 - strength) ** 2;
-  c.strokeStyle = ink;
-  c.lineWidth = 0.95;
-  for (let i = 0; i < 6; i++) line(c, 0, 0, length, -9 - i * 0.85);
-  for (let i = -11; i <= 11; i += 1.3) {
-    const depth = Math.sqrt(121 - i * i) * 0.44;
-    const y = -11 - i * 0.23;
-    line(c, length + i, y + depth, length + i + depth, y - depth);
   }
   c.restore();
 }
 
-export function drawPlant(
+function bush(
   c: Pen,
+  p: Palette,
   w: number,
   h: number,
-  plant: Plant,
-  strength: number,
-  tick: number,
+  seed: number,
+  storm: boolean,
+  blooms: number,
+  pw: number,
 ) {
-  c.save();
-  c.translate(w / 2, h - 23);
-  const fit = Math.min((h - 23) / 145, w / 104, 1.4);
-  c.scale(fit, fit);
-  c.strokeStyle = ink;
-  const height = plant.height * 113;
-  shadow(c, Math.min(w / (2 * fit) - 14, height * 0.73), strength);
-  const phase = tick * 0.21 + (plant.shape.seed % 13) * 0.075;
-  const gust = 0.27 + 0.12 * Math.sin(phase) + 0.07 * Math.sin(phase * 0.47);
-  const bend = plant.shape.lean * (1 - strength) - strength * gust;
-  if (plant.side === "storm") {
-    const limit = (w / (2 * fit) - 32) / height;
-    flower(c, plant, height * (0.73 + strength * 0.27), Math.max(-limit, bend), strength);
-  } else {
-    const scale = 1 - strength * 0.46;
-    c.scale(scale, scale);
-    cactus(c, plant, height * 1.08, bend);
+  const gust = -0.1 - 0.17 * pw;
+  if (!storm) {
+    cactus(c, p, w * 0.5, h - 4, Math.min(w * 0.96, (h - 5) * 0.91), gust * 0.35, seed, blooms);
+    return;
   }
-  c.restore();
+  const radius = Math.min(w / (blooms > 3 ? 4.55 : blooms > 1 ? 3.5 : 2.85), h * 0.24);
+  const stem = h - 1.17 * radius - 5;
+  const center = w * 0.5 + Math.min(w * 0.12, -gust * stem * 0.5);
+  for (let i = blooms - 1; i >= 0; i--) {
+    const s = i % 2 ? -1 : 1,
+      k = Math.ceil(i / 2);
+    const length = stem * (1 - 0.17 * k);
+    const base = center + s * k * radius * 0.34;
+    const target = base + length * (gust * (0.55 + 0.12 * k) + s * k * 0.13);
+    const lean = (Math.max(radius, Math.min(w - radius, target)) - base) / Math.max(1, length);
+    poppy(
+      c,
+      p,
+      base,
+      h - 4,
+      length,
+      lean,
+      0.62 + pw * 0.38,
+      seed + i * 13,
+      radius * (1 - 0.11 * k),
+    );
+  }
+}
+
+export interface Frame {
+  stage: Stage;
+  beds: Bed[];
+  tape?: Observation;
+  flash: boolean;
+  bolt: boolean;
+  proof: boolean;
+  reduced: boolean;
+}
+
+export function renderer(c: Pen) {
+  let key = "";
+  let background: HTMLCanvasElement;
+  let shower: ReturnType<typeof rainField>;
+  const sprites = new Map<string, HTMLCanvasElement>();
+  return ({ stage, beds, tape, flash, bolt, proof, reduced }: Frame) => {
+    const { width: w, height: h, ground: g, plot } = stage;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const p = proof || flash ? PAPER : NIGHT;
+    const strength = proof ? 1 : tape ? stormStrength(plate(tape.market).ratio) : 0;
+    const pw = Math.round(strength * 12) / 12;
+    const warming = tape?.market.seasonId === 0n;
+    const moon = pw < 0.75 ? moonPosition(stage) : undefined;
+    const revision = [
+      moon?.x,
+      moon?.y,
+      moon?.r,
+      w,
+      h,
+      dpr,
+      g,
+      plot.x,
+      plot.y,
+      plot.w,
+      plot.h,
+      pw,
+      p.bg,
+      warming,
+    ].join();
+    if (key !== revision) {
+      if (c.canvas.width !== Math.round(w * dpr) || c.canvas.height !== Math.round(h * dpr)) {
+        c.canvas.width = Math.round(w * dpr);
+        c.canvas.height = Math.round(h * dpr);
+      }
+      key = revision;
+      background = layer(w, h, dpr, (pen) => landscape(pen, p, stage, pw, warming));
+      shower = rainField(w, g);
+    }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.globalAlpha = 1;
+    c.drawImage(background, 0, 0, w, h);
+    if (proof) {
+      const narrow = w < 850;
+      const scale = Math.min(1, w / 1050);
+      const base = narrow ? g - 185 : g - 360;
+      for (const [x, side, blooms, seed, size] of [
+        [0.66, false, 3, 9, 0.48],
+        [0.8, true, 5, 77, 1],
+        [0.93, false, 2, 5, 0.36],
+      ] as const) {
+        const height = (g - base) * size,
+          width = height * (side ? 0.95 : 0.85);
+        c.save();
+        c.translate(w * (narrow ? (x - 0.56) * 2.12 : x) - width / 2, g - height);
+        bush(c, p, width, height, seed, side, blooms, pw);
+        c.restore();
+      }
+      shower(c, p, 1, 1234);
+      strike(
+        c,
+        p,
+        w * (narrow ? 0.38 : 0.71),
+        narrow ? base - 30 : -6,
+        w * (narrow ? 0.54 : 0.8),
+        g,
+        4211,
+        g * 0.9 * scale,
+      );
+      return;
+    }
+    if (!tape) return;
+
+    const tick = Number(tape.market.meter.samples % 100000n);
+    const used = new Set<string>();
+    for (const { plant, box, blooms } of beds) {
+      const { x, y, w: width, h: height } = box;
+      if (height < 10) continue;
+      // Weather and small layout changes only move the cached artwork.
+      const id = [plant.id, blooms, dpr, p.bg].join();
+      used.add(id);
+      let sprite = sprites.get(id);
+      if (
+        !sprite ||
+        Math.abs(sprite.width - width * dpr) > width * dpr * 0.2 ||
+        Math.abs(sprite.height - height * dpr) > height * dpr * 0.2
+      ) {
+        sprite = layer(width, height, dpr, (pen) =>
+          bush(pen, p, width, height, plant.shape.seed, plant.side === "storm", blooms, 0.8),
+        );
+        sprites.set(id, sprite);
+      }
+      const sway = reduced ? 0 : strength * Math.sin(tick * 0.27 + plant.shape.seed) * 0.018;
+      const shift = (0.8 - strength) * 0.08 + sway;
+      const dx = height * shift * (plant.side === "storm" ? 1 : 0.25);
+      // Anchor the roots and keep the sheared image inside its bed.
+      c.setTransform(dpr, 0, (-dx * dpr) / height, dpr, (x + Math.max(0, dx)) * dpr, y * dpr);
+      c.drawImage(sprite, 0, 0, width - Math.abs(dx), height);
+    }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const id of sprites.keys()) if (!used.has(id)) sprites.delete(id);
+    // The ref can advance before the next layout. The trace and tip always
+    // have the last word if a new tick lands in the empty sky.
+    c.save();
+    c.translate(plot.x, plot.y);
+    const bell = drawStrip(c, plot.w, plot.h, tape, reduced, p);
+    c.restore();
+    shower(c, p, strength, reduced ? 1234 : tick * 100);
+    if (bolt && bell && !reduced) {
+      const x = plot.x + bell.x,
+        y = plot.y + bell.y;
+      strike(c, p, x, y, w * 0.66, g + 2, 4211, g * 0.9);
+      c.globalAlpha = 1;
+      c.fillStyle = p.petal2;
+      c.beginPath();
+      c.arc(x, y, 7, 0, TAU);
+      c.fill();
+    }
+  };
 }

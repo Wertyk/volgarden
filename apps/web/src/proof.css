@@ -1,104 +1,130 @@
 .proof {
-  margin-bottom: 36px;
+  --pad: clamp(16px, 6.67vw, 120px);
   overflow-wrap: anywhere;
+  font-size: 16px;
 }
-.proof h1 em {
-  display: inline;
+.proof main {
+  margin: 40px var(--pad);
 }
-.proof h2,
-.proof h3 {
-  font: 520 26px / 1.15 var(--display);
-  letter-spacing: -0.03em;
-  margin: 24px 0 12px;
+.proof .scene {
+  min-height: 544px;
+  padding-bottom: 112px;
 }
-.proof h3 {
-  font-size: 21px;
+.proof header {
+  height: 74px;
 }
-.proof p,
-.proof li {
-  font:
-    17px / 1.45 Georgia,
-    serif;
+.proof header > a:last-child {
+  padding: 0 12px;
+  font-weight: 600;
+  background: var(--bg);
+}
+.proof h1 {
+  width: fit-content;
+  margin: 36px 0 24px;
+  font-size: min(7.4vw, 108px);
+}
+.proof p {
+  line-height: 1.5;
+  margin: 12px 0;
+  max-width: 90ch;
 }
 .proof .proof-intro {
-  max-width: 780px;
-  margin: 0 auto 26px;
-  font-size: 20px;
-  text-align: center;
+  max-width: min(48%, 54ch);
+  font-size: 18px;
+  background: var(--bg);
+  padding-block: 4px;
+}
+.proof-score,
+.proof-notes {
+  display: grid;
+  grid-template-columns: 1.22fr minmax(0, 1fr);
+  gap: 4%;
+}
+.proof-score {
+  align-items: center;
+  margin-bottom: 30px;
+}
+.proof-score h2 {
+  font-size: min(4.5vw, 62px);
+}
+.proof-score label {
+  font-weight: 600;
+}
+.proof select {
+  padding-inline: 6px;
+  margin-bottom: 6px;
+}
+.command {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid;
+}
+.command code {
+  padding: 12px;
+  background: #fffcf2;
+  user-select: all;
+  flex: 1 1 auto;
+  font: clamp(12px, 1.1vw, 16px) / 1.5 var(--figures);
+  white-space: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+}
+.command button {
+  flex-grow: 1;
+  background: var(--ink);
+  color: var(--bg);
+  padding-inline: 22px;
+  border: none;
 }
 .proof-totals {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 18px 10px;
-  padding: 18px 0;
-  border-block: 3px double var(--ink);
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px 0;
+  border-block: 2px solid;
 }
 .proof dt {
-  font-size: 12px;
+  font-size: 13px;
 }
 .proof dd {
-  margin: 3px 0 0;
+  margin: 0;
 }
 .proof-totals dd {
-  font: 550 clamp(18px, 1.6vw, 22px) / 1.2 var(--display);
-  color: var(--green);
+  font: 600 clamp(20px, 1.9vw, 36px) / 1.2 var(--display);
 }
-.proof-totals small {
+.proof-totals small,
+.proof time,
+.proof table small {
   display: block;
-  margin-top: 3px;
-  font: 12px var(--figures);
+  font: 12px / 1.5 var(--figures);
 }
 .proof section {
-  border-top: 1px solid;
+  margin-top: 32px;
+}
+.proof h3,
+.proof section h2 {
+  font: 600 32px / 1.1 var(--display);
+  letter-spacing: -0.03em;
 }
 .proof table {
-  font-size: 13px;
-  margin-bottom: 28px;
+  margin-block: 22px;
+  font-size: 14px;
 }
-.proof th,
-.proof td {
-  padding: 8px 4px;
+.proof tbody th {
+  color: var(--green);
 }
-.proof table small,
-.proof time {
-  display: block;
-  font: 11px / 1.5 var(--figures);
-}
-.proof .failed {
+.proof tr.failed,
+.proof tr.failed th {
   color: var(--red);
-}
-.proof thead {
-  background: #e8e4d1;
 }
 .proof-trace {
   display: block;
-  width: clamp(100px, 14vw, 160px);
-  color: var(--green);
-}
-.proof-notes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4%;
-}
-.proof select,
-.proof code {
-  color: inherit;
-  font: 14px / 1.5 var(--figures);
-  padding: 4px 8px;
-  background: var(--paper);
-  border: 1px solid var(--rule);
-}
-.proof code {
-  display: block;
-  padding: 12px;
-  background: #e8e4d1;
-  border: none;
-  user-select: all;
+  width: clamp(110px, 13vw, 230px);
 }
 .proof-notes dl div {
-  padding: 7px 0;
-  border-top: 1px dotted var(--rule);
+  border-top: 1px solid var(--rule);
+  padding: 6px 0;
 }
 .proof-notes dt {
   text-transform: capitalize;
@@ -107,18 +133,51 @@
 .proof ul {
   padding-left: 20px;
 }
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
+  .proof {
+    --pad: 24px;
+  }
+  .proof table {
+    font-size: 12px;
+  }
   .proof-totals {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 850px) {
+  .proof {
+    --pad: 16px;
+    font-size: 14px;
+  }
+  .proof .scene {
+    padding-bottom: 225px;
+  }
+  .proof header {
+    font-size: 12px;
+    height: 58px;
+  }
+  .proof header > a:last-child {
+    padding: 0;
+  }
+  .proof h1 {
+    font-size: min(14vw, 76px);
+    margin: 18px 0;
+  }
+  .proof .proof-intro {
+    max-width: 50ch;
+    font-size: 16px;
+  }
+  .proof-score,
   .proof-notes {
     display: block;
   }
-  .proof .proof-intro {
-    font-size: 17px;
+  .command code {
+    font-size: clamp(12px, 2.9vw, 14px);
+  }
+  .proof-score h2 {
+    font-size: 36px;
+    margin-bottom: 12px;
   }
   .proof-totals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -138,7 +197,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     border-top: 2px solid;
-    padding-bottom: 12px;
+    padding-block: 10px;
   }
   .proof td[data-label]::before {
     content: attr(data-label);
@@ -146,16 +205,11 @@
     font-size: 11px;
     color: var(--green);
   }
-  .proof td:last-child {
+  .proof td:where(:last-child) {
     text-align: left;
   }
   .proof .failed td[colspan] {
     grid-column: 1 / -1;
-  }
-}
-@media (max-width: 550px) {
-  .proof .sky {
-    display: none;
   }
   .proof-trace {
     width: 100%;

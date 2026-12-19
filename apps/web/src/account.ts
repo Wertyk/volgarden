@@ -12,7 +12,7 @@ import {
 } from "@volgarden/application";
 import { hasPosition, type MarketView, MIN_TRADE, type PlayerView, PPM } from "@volgarden/domain";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { availableBalance, format } from "./model";
+import { format, playerBalance } from "./model";
 import {
   type Device,
   Notice,
@@ -159,7 +159,10 @@ export function useAccount(
   const [lastTrade, setLastTrade] = useState<string>();
   const pending = !!cash && cash.stage !== "done";
   const ready = !!player && !pending;
-  const available = player && market ? availableBalance(market, player) : player?.balance;
+  const { available, updating } =
+    player && market
+      ? playerBalance(market, player)
+      : { available: player?.balance, updating: false };
   const depleted = player && !pending && !hasPosition(player) && player.balance < MIN_TRADE;
   useEffect(() => {
     let cancelled = false;
@@ -199,7 +202,7 @@ export function useAccount(
     if (!device || !ready || frozen || busy) return;
     let done = false;
     let reading = false;
-    const timer = setInterval(async () => {
+    const read = async () => {
       if (reading) return;
       reading = true;
       try {
@@ -210,12 +213,15 @@ export function useAccount(
       } finally {
         reading = false;
       }
-    }, 2100);
+    };
+    // Harvest may reach the market subscription before the player poll.
+    if (updating) void read();
+    const timer = setInterval(read, 2100);
     return () => {
       done = true;
       clearInterval(timer);
     };
-  }, [device, ready, frozen, busy]);
+  }, [device, ready, frozen, busy, updating]);
 
   async function run(label: string, job: (signal: AbortSignal) => Promise<void>, failure: string) {
     if (lock.current || frozen || !session || session.mode === "recorded") return;
@@ -393,6 +399,7 @@ export function useAccount(
     refusal: problem?.code,
     cash,
     pending,
+    updating,
     available,
     play: () => play(),
     restart: depleted ? () => play(true) : undefined,

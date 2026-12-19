@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 async function play(page: Page) {
-  const button = page.locator("header .play");
+  const button = page.locator(".play");
   await expect(button).toBeEnabled();
   await button.click();
 }
@@ -19,11 +19,13 @@ test("play, inspect a position, sell, withdraw and return", async ({ page }) => 
   await expect(page.getByText(/View owner/)).toBeVisible();
   await page.getByRole("button", { name: /Sell/ }).first().click();
   await expect(page.getByText(/Sold/)).toBeVisible();
-  await page.getByText("Take your DEW home", { exact: true }).click();
+  await page.getByRole("button", { name: "Take your DEW home" }).click();
   await page.getByLabel("Solana address").fill("11111111111111111111111111111111");
   await page.getByLabel("DEW amount").fill("20");
   await page.getByRole("button", { name: /Send DEW/ }).click();
   await expect(page.getByText(/20\.00\sDEW sent/)).toBeVisible();
+  await page.getByRole("button", { name: "Close menu" }).click();
+  await expect(page.locator(".balance")).toBeFocused();
   await expect(page.locator(".balance")).toBeVisible();
   await expect(page.locator(".order.storm")).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -75,7 +77,7 @@ test("reload at every withdrawal step returns the player with one payment", asyn
   await page.goto("/?fake=cash");
   await play(page);
   await expect(page.locator(".balance")).toHaveText("1,000.00 DEW");
-  await page.getByText("Take your DEW home", { exact: true }).click();
+  await page.getByRole("button", { name: "Take your DEW home" }).click();
   await page.getByLabel("Solana address").fill(destination);
   await page.getByLabel("DEW amount").fill("123.45");
   await page.getByRole("button", { name: "Send DEW" }).click();
@@ -93,7 +95,7 @@ test("reload at every withdrawal step returns the player with one payment", asyn
   };
   for (let step = 1; step <= 5; step++) {
     await expect(page.getByText(new RegExp(`Step ${step} of 5`))).toBeVisible();
-    await expect(page.locator("#cash button, header .play")).toHaveCount(0);
+    await expect(page.locator("#cash button, .play")).toHaveCount(0);
     await expect(page.locator(".order.storm")).toBeDisabled();
     if (step === 5) await checkPayment();
     else await expect(receipt).toHaveCount(0);
@@ -112,6 +114,7 @@ const screens = {
   lost: "Frozen",
   warm: "Warming up",
   idle: "Between seasons",
+  paused: "Price feed paused",
   locked: "Trading closed",
   drawing: "Drawing the bell",
   void: "VOID",
@@ -119,7 +122,10 @@ const screens = {
   recorded: "Recorded season, not live",
   unavailable: "Devnet unavailable",
 };
-test("the bell draws before it strikes, then a win can be copied", async ({ page, context }) => {
+test("the bell draws before it strikes, then a win can be copied", async ({
+  page,
+  context,
+}, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/?fake=bell");
@@ -127,19 +133,26 @@ test("the bell draws before it strikes, then a win can be copied", async ({ page
   await expect(page.locator(".phase")).toContainText("Drawing the bell");
   await expect(page.locator(".lockLabel")).toContainText("Drawing");
   const drawing = await measure(page);
+  await capture(page, info, "bell-drawing");
   await expect(page.getByText(/Storm pays [0-9]/)).toHaveCount(0);
-  await expect
-    .poll(() => page.locator(".bulletin").textContent(), { intervals: [75] })
-    .toContain("Bell struck at 106s");
+  await expect(page.locator("[data-bolt=true]")).toHaveCount(1);
+  await expect(page.locator(".bulletin")).not.toContainText("Bell struck");
   await expect(page.locator(".lockLabel")).toHaveText("Bell · 106s");
+  await capture(page, info, "bell");
+  await checkBoxes(page);
+  await expect(page.locator("[data-bolt=true]")).toHaveCount(1);
   await expect(page.locator(".result")).toContainText("Storm pays");
+  await expect(page.locator(".copyResult")).toBeVisible();
+  await capture(page, info, "result-bolt");
   expect(await measure(page)).toEqual(drawing);
-  const profit = await page.locator(".holding span").innerText();
-  expect(profit).toMatch(/^P&L \+[\d,.]+$/);
+  await expect(page.locator(".holding")).toHaveCount(0);
+  const payout = await page.locator(".result b").innerText();
+  const profit = payout.match(/\((\+[\d,.]+)\)/)?.[1];
+  expect(profit).toBeTruthy();
   await page.getByRole("button", { name: "Copy result" }).click();
   await expect(page.getByText("Copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    `I read the storm right: ${profit.slice(4)} DEW on VolGarden, season 4. Guess how hard it shakes → ${new URL(page.url()).origin}`,
+    `I read the storm right: ${profit} DEW on VolGarden, season 4. Guess how hard it shakes → ${new URL(page.url()).origin}`,
   );
 });
 for (const [state, copy] of Object.entries(screens))
@@ -203,9 +216,12 @@ async function measure(page: Page) {
 }
 
 test("all scenarios keep the trade bar and both buttons in place", async ({ page }, testInfo) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const scenarios = {
     live: "Practice feed",
+    main: "Practice feed",
+    first: "Practice feed",
+    crowd: "Practice feed",
     cash: "Practice feed",
     storm: "Practice feed",
     still: "Practice feed",
@@ -216,9 +232,26 @@ test("all scenarios keep the trade bar and both buttons in place", async ({ page
   };
   const measurements: Record<string, Awaited<ReturnType<typeof measure>>> = {};
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  let initial: Awaited<ReturnType<ReturnType<Page["locator"]>["boundingBox"]>>;
   async function check(state: string, joined = false) {
     const key = joined ? `joined/${state}` : state;
-    const baseline = joined ? "joined/live" : "live";
+    await checkBoxes(page);
+    await capture(page, testInfo, key.replaceAll("/", "-"));
+    if (!joined && state !== "recorded") {
+      expect(await page.locator(".plant").count()).toBeLessThanOrEqual(4);
+      await expect(page.locator(".more")).toHaveCount(0);
+      await expect(page.locator(".welcome")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".play")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".order.calm")).toBeDisabled();
+      await expect(page.locator(".order.storm")).toBeDisabled();
+      const bounds = await page.locator(".play").boundingBox();
+      if (!bounds) throw Error("Missing Play");
+      if (!initial) initial = bounds;
+      expect.soft(bounds, key).toEqual(initial);
+      expect.soft(await page.evaluate(() => window.scrollY), key).toBe(0);
+      return;
+    }
+    const baseline = "joined/live";
     const bounds = await measure(page);
     measurements[key] = bounds;
     expect.soft(bounds.scrollY, key).toBe(0);
@@ -234,6 +267,11 @@ test("all scenarios keep the trade bar and both buttons in place", async ({ page
     await test.step(state, async () => {
       await page.goto(`/?fake=${state}`);
       await expect(page.getByText(new RegExp(text, "i")).first()).toBeVisible();
+      if (state === "main") {
+        await expect(page.locator(".balance")).toBeVisible();
+        await check(state, true);
+        return;
+      }
       await check(state);
       if (["connecting", "lost", "recorded", "unavailable"].includes(state)) return;
       await play(page);
@@ -272,6 +310,18 @@ test("the ruler ends at its box and hints leave the trace clear", async ({ page 
   expect(await hint.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
     bottom,
   );
+  if (page.viewportSize()?.width === 390) {
+    await expect(page.locator(".order small > span")).toHaveCount(2);
+    for (const text of await page.locator(".order small > span").all()) {
+      expect(await text.innerText()).toMatch(/^[\d,.]+ if ended now$/);
+      expect(
+        await text.evaluate(
+          (el) =>
+            el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+        ),
+      ).toBe(true);
+    }
+  }
   const axis = await page.locator(".ruler > svg").evaluate((svg) => {
     const ruler = svg.getBoundingClientRect();
     const axis = svg.querySelector(":scope > line, :scope > path");
@@ -281,38 +331,48 @@ test("the ruler ends at its box and hints leave the trace clear", async ({ page 
   });
   expect(Math.abs(axis.left)).toBeLessThan(0.5);
   expect(Math.abs(axis.right)).toBeLessThan(0.5);
-  const label = page.getByText("0.50 line", { exact: true });
-  await expect(label).toBeInViewport({ ratio: 1 });
-  expect(
-    await label.evaluate((element) => {
-      const text = element.getBoundingClientRect();
-      const rule = element.closest(".ruler");
-      const box = rule?.getBoundingClientRect();
-      const mark = rule?.querySelector(".strikeLine")?.getBoundingClientRect();
-      return (
-        box &&
-        mark &&
-        text.left >= box.left &&
-        text.right <= box.right &&
-        text.bottom <= mark.top &&
-        text.left <= mark.left &&
-        mark.left <= text.right
-      );
-    }),
-  ).toBe(true);
+  await expect(page.getByText("0.50 line", { exact: true })).toHaveCount(0);
+  const center = await page.locator(".strikeLine").evaluate((mark) => {
+    const rect = (selector: string) => {
+      const el = document.querySelector(selector);
+      if (!el) throw Error(`Missing ${selector}`);
+      return el.getBoundingClientRect();
+    };
+    const x = mark.getBoundingClientRect().left;
+    return [
+      rect(".ruler").left + rect(".ruler").width / 2,
+      rect(".linePrice").left + rect(".linePrice").width / 2,
+      (rect(".calm.order").right + rect(".storm.order").left) / 2,
+    ].map((value) => Math.abs(x - value));
+  });
+  expect(Math.max(...center)).toBeLessThan(0.5);
 });
 
-test("buying either side keeps Sell directly below the visible orders", async ({ page }) => {
+test("buying either side keeps Sell directly below the visible orders", async ({ page }, info) => {
   await page.goto("/?fake=live");
   await play(page);
   await expect(page.locator(".balance")).toBeVisible();
   const before = await measure(page);
+  await checkBoxes(page);
+  expect(before.calm.x + before.calm.width).toBeLessThan(before.storm.x);
   expect(before.scrollY).toBe(0);
   for (const side of ["storm", "calm"]) {
     await page.locator(`.order.${side}`).click();
     await expect(page.getByRole("button", { name: /Sell/ })).toHaveCount(side === "storm" ? 1 : 2);
     expect(await measure(page)).toEqual(before);
-    for (const selector of [".strip", ".scale", ".garden", ".orders", ".holding"]) {
+    await checkBoxes(page);
+    await capture(page, info, side === "storm" ? "one-position" : "two-positions");
+    for (const selector of [
+      "header",
+      ".strip",
+      ".scale",
+      ".garden",
+      ".orders",
+      ".holding",
+      ".stake",
+      ".reading.now",
+      ".reading.expected",
+    ]) {
       await expect(page.locator(selector)).toBeInViewport({ ratio: 1 });
     }
     for (const sell of await page.getByRole("button", { name: /Sell/ }).all()) {
@@ -334,7 +394,9 @@ test("buying either side keeps Sell directly below the visible orders", async ({
   }
 });
 
-test("the proof uses local evidence, fits the screen and links to settlement", async ({ page }) => {
+test("the proof uses local evidence, fits the screen and links to settlement", async ({
+  page,
+}, info) => {
   const unexpected: string[] = [];
   page.on("pageerror", (e) => unexpected.push(e.message));
   page.on("request", (req) => {
@@ -345,6 +407,7 @@ test("the proof uses local evidence, fits the screen and links to settlement", a
   });
   await page.goto("/proof");
   await expect(page.getByRole("heading", { name: /Season evidence/ })).toBeVisible();
+  await capture(page, info, "proof", true);
   const ledger = page.getByRole("table");
   if (await ledger.isVisible()) {
     const settlements = ledger.getByRole("link", { name: /Settlement for season/ });
@@ -357,7 +420,14 @@ test("the proof uses local evidence, fits the screen and links to settlement", a
     await page.getByRole("combobox").selectOption({ index: count - 1 });
     const label = await settlements.last().getAttribute("aria-label");
     const id = label?.split(" ").at(-1);
-    await expect(page.locator("code")).toContainText(`python3 -I scripts/verify.py --season ${id}`);
+    await expect(page.locator("code")).toHaveText(`python3 -I scripts/verify.py --season ${id}`);
+    expect(
+      await page
+        .locator("code")
+        .evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === "nowrap",
+        ),
+    ).toBe(true);
   } else {
     await expect(page.getByText(/No verified seasons yet/)).toBeVisible();
   }
@@ -366,4 +436,147 @@ test("the proof uses local evidence, fits the screen and links to settlement", a
     page.viewportSize()?.width ?? 0,
   );
   expect(unexpected).toEqual([]);
+});
+
+async function capture(page: Page, info: TestInfo, name: string, fullPage = false) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  await info.attach(name, { contentType: "image/png", body: await page.screenshot({ fullPage }) });
+}
+
+async function checkBoxes(page: Page) {
+  const violations = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const errors: string[] = [];
+    if (document.documentElement.scrollWidth > innerWidth) errors.push("horizontal overflow");
+    const nodes = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".reading,.result h2,.plant b,.more,.ends>span,.ruler>.now,.ruler>div.expected,.linePrice,header a,header button,.play,.stake button,.order,.sale button,.copyResult",
+      ),
+    ].filter((el) => el.offsetWidth > 0);
+    for (const [i, node] of nodes.entries()) {
+      const a = node.getBoundingClientRect();
+      const describe = (el: HTMLElement) => `${el.className} ${el.textContent}`;
+      if (a.left < -0.5 || a.right > innerWidth + 0.5) errors.push(`outside: ${describe(node)}`);
+      if (node.matches("button,a") && (a.width < 44 || a.height < 44))
+        errors.push(`small: ${describe(node)}`);
+      const style = getComputedStyle(node);
+      if (
+        (style.overflowX !== "visible" && node.scrollWidth > node.clientWidth + 1) ||
+        (style.overflowY !== "visible" && node.scrollHeight > node.clientHeight + 1)
+      )
+        errors.push(`clipped: ${describe(node)}`);
+      if (node.matches(".plant b") && a.height > parseFloat(style.lineHeight) + 7)
+        errors.push(`wrapped: ${describe(node)}`);
+      for (const other of nodes.slice(i + 1)) {
+        const b = other.getBoundingClientRect();
+        if (
+          a.left < b.right - 0.5 &&
+          b.left < a.right - 0.5 &&
+          a.top < b.bottom - 0.5 &&
+          b.top < a.bottom - 0.5
+        )
+          errors.push(`${describe(node)} overlaps ${describe(other)}`);
+      }
+    }
+    return errors;
+  });
+  expect(violations).toEqual([]);
+}
+
+test("the drawer follows deep links and returns focus", async ({ page }, info) => {
+  await page.goto("/?fake=live");
+  await play(page);
+  await expect(page.locator(".balance")).toBeVisible();
+  const opener = page.locator("header .menu:visible,header .wide:visible").first();
+  await opener.focus();
+  await opener.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("tab", { name: "How it works" })).toBeFocused();
+  await capture(page, info, "guide");
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByRole("table")).toBeVisible();
+  await capture(page, info, "leaderboard");
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  for (const hash of ["cash", "leaderboard", "guide"]) {
+    await page.goto(`/?fake=live#${hash}`);
+    await expect(dialog.locator("[aria-selected=true]")).toHaveAttribute("aria-controls", hash);
+    await expect(dialog.locator("[aria-selected=true]")).toBeFocused();
+    if (hash === "cash") {
+      await expect(page.getByLabel("Solana address")).toBeVisible();
+      await capture(page, info, "withdraw");
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+  }
+});
+
+test("fits the garden at the other target sizes", async ({ page }, info) => {
+  await page.goto("/?fake=crowd");
+  await play(page);
+  await page.locator(".order.calm").click();
+  await page.locator(".order.storm").click();
+  await expect(page.locator(".sale button")).toHaveCount(2);
+  for (const [width, height] of [
+    [360, 740],
+    [768, 1024],
+    [1024, 768],
+    [1920, 1080],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".plant")).toHaveCount(width < 700 ? 4 : 8);
+    await capture(page, info, `crowd-${width}`);
+    await checkBoxes(page);
+  }
+});
+
+test("times visible storm frames with the cached landscape", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Time actual paint callbacks, excluding RAF polls that received no new data.
+  await page.addInitScript(() => {
+    const schedule = window.requestAnimationFrame.bind(window);
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    let painted = false;
+    CanvasRenderingContext2D.prototype.drawImage = new Proxy(draw, {
+      apply(target, context, args) {
+        if (context.canvas.isConnected) painted = true;
+        return Reflect.apply(target, context, args);
+      },
+    });
+    window.requestAnimationFrame = (callback) =>
+      schedule((time) => {
+        painted = false;
+        const start = performance.now();
+        callback(time);
+        if (painted) performance.measure("storm-frame", { start });
+      });
+  });
+  await page.goto("/?fake=storm");
+  await play(page);
+  await expect(page.locator(".balance")).toBeVisible();
+  await expect(page.locator(".plant").first()).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  for (const rate of [1, 4]) {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    await page.evaluate(() => performance.clearMeasures("storm-frame"));
+    const frames = await page.evaluate(async () => {
+      while (performance.getEntriesByName("storm-frame").length < 25)
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      return performance
+        .getEntriesByName("storm-frame")
+        .map((e) => e.duration)
+        .sort((a, b) => a - b);
+    });
+    await info.attach(`storm-frame-ms-${rate}x.json`, {
+      contentType: "application/json",
+      body: JSON.stringify(frames),
+    });
+    expect.soft(frames[Math.floor(frames.length * 0.95)]).toBeLessThan(rate === 1 ? 4 : 8);
+  }
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 });

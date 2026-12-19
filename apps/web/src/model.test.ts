@@ -312,7 +312,7 @@ it("M3-18 draws the bell after its last fractional move", async () => {
   ) as unknown as CanvasRenderingContext2D;
   vi.stubGlobal("Path2D", class {});
   try {
-    drawStrip(pen, 1200, 100, observe(undefined, market), true, 0);
+    drawStrip(pen, 1200, 100, observe(undefined, market), true);
     expect(marker).toHaveBeenLastCalledWith((market.results[0].bell + 1) * 10, 0);
   } finally {
     vi.unstubAllGlobals();
@@ -326,4 +326,27 @@ it("M3-04 preserves ticks before the interrupted second", () => {
   const trace = observe(live, sample(707));
   expect(trace.points.slice(0, prior.points.length)).toEqual(prior.points);
   expect(trace.points.at(-1)).toEqual(observe(undefined, sample(707)).points.at(-1));
+});
+
+it("retains live detail when the next snapshot includes ticks after the season", async () => {
+  let live = observe(undefined, sample(0));
+  for (let i = 1; i <= 1175; i++) live = observe(live, sample(i));
+  const { market } = await fakeSession("result").feed.snapshot();
+  const final = {
+    ...market,
+    meter: {
+      ...market.meter,
+      samples: market.meter.samples + 40n,
+      priceChanges: 99999n,
+      prevPrice: 1n,
+    },
+  };
+  const end = observe(live, final);
+  expect(end.points.slice(0, live.points.length)).toEqual(live.points);
+  expect(end.points.slice(-2)).toEqual(observe(undefined, market).points.slice(-2));
+  expect(end.points.slice(live.points.length).every((p) => p.checkpoint)).toBe(true);
+  expect(end.changes).toBeGreaterThanOrEqual(live.changes);
+  expect(end.changes).toBeLessThanOrEqual(live.changes + 25n);
+  expect(end.exact).toBe(false);
+  expect(observe(end, final).points).toEqual(end.points);
 });
