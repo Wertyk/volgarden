@@ -60,8 +60,10 @@ it("exposes only the public contract and pins CSP to the network", async () => {
     sponsor: admin,
     bots,
   });
+  expect(baseRpc).toBe("https://rpc.magicblock.app/devnet");
+  expect(res.headers.get("content-security-policy")).toContain("img-src 'self' data:");
   expect(res.headers.get("content-security-policy")).toContain(
-    "connect-src 'self' https://api.devnet.solana.com wss://api.devnet.solana.com https://devnet-eu.magicblock.app wss://devnet-eu.magicblock.app",
+    "connect-src 'self' https://rpc.magicblock.app wss://rpc.magicblock.app https://devnet-eu.magicblock.app wss://devnet-eu.magicblock.app https://api.devnet.solana.com",
   );
   expect(res.headers.get("cache-control")).toBe("no-store");
   expect(await (await app.request("/healthz")).json()).toEqual({

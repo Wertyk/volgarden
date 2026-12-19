@@ -5,61 +5,148 @@ import {
   max,
   min,
   type PlayerView,
+  PPM,
   phaseAt,
-  SHARE,
+  quoteBuy,
+  quoteSell,
   type Side,
+  sqrt,
   stormPricePpm,
+  TRADE_SECONDS,
 } from "@volgarden/domain";
 import { type Intent, PlaceTrade } from "./player";
 import { type Game, type Log, type Random, seconds } from "./ports";
 
 export type Strategy = (market: MarketView, me: PlayerView, random: Random) => Intent | null;
-const buy = (side: Side, amount: bigint): Intent => ({ kind: "buy", side, amount });
 const pick = (random: Random): Side => (random.next() < 0.5 ? "storm" : "calm");
-const small = (random: Random) => BigInt(1 + Math.floor(random.next() * 5)) * SHARE;
+const opposite = (side: Side): Side => (side === "storm" ? "calm" : "storm");
 const held = (m: MarketView, p: PlayerView, side: Side) =>
   m.phase === "live" && m.seasonId === p.seasonId ? p[side] : 0n;
+const poolSize = (m: MarketView) =>
+  m.phase === "idle" ? min(m.config.seedMax, m.treasury / 10n) : m.collateral;
+const maximum = (pool: bigint) => (pool * 6n) / 100n;
+const minimum = (pool: bigint) => max(MIN_TRADE, (pool + 99n) / 100n);
+
+// The reserve product starts at seed squared and only grows by rounding.
+const seedCeiling = (m: MarketView) => min(m.config.seedMax, sqrt(m.stormReserve * m.calmReserve));
+
+export function minimumBalance(m: MarketView) {
+  // Keep a resident that can still afford the first order of a new season.
+  return minimum(m.phase === "idle" ? poolSize(m) : seedCeiling(m));
+}
+
+function order(
+  m: MarketView,
+  p: PlayerView,
+  kind: Intent["kind"],
+  side: Side,
+  amount: bigint,
+): Intent | null {
+  const available = kind === "buy" ? p.balance : held(m, p, side);
+  const input = min(amount, available);
+  if (input < minimum(poolSize(m))) return null;
+  const quote = (kind === "buy" ? quoteBuy : quoteSell)(m, p, m.lastAt, side, input);
+  return quote.ok ? { kind, side, amount: input } : null;
+}
+
+function noise(m: MarketView, p: PlayerView, r: Random, side: Side, sell: Side) {
+  const pool = poolSize(m);
+  const amount = (pool * BigInt(105 + Math.floor(r.next() * 100))) / 10000n;
+  if (held(m, p, sell) >= minimum(pool)) return order(m, p, "sell", sell, amount * 2n);
+  return order(m, p, "buy", side, amount);
+}
 
 export const Breeze: Strategy = (m, p, r) => {
   const side = pick(r);
-  const shares = held(m, p, side);
-  if (shares > 0n && r.next() < 0.3) return { kind: "sell", side, amount: min(shares, small(r)) };
-  return buy(side, small(r));
+  return noise(m, p, r, side, side);
 };
-export const Momentum: Strategy = (m, _p, r) => {
+function leader(m: MarketView, r: Random) {
   const q = stormPricePpm(m);
-  return buy(q === 500000n ? pick(r) : q > 500000n ? "storm" : "calm", small(r));
+  return q === PPM / 2n ? pick(r) : q > PPM / 2n ? "storm" : "calm";
+}
+export const Momentum: Strategy = (m, p, r) => {
+  const side = leader(m, r);
+  return noise(m, p, r, side, r.next() < 0.3 ? side : opposite(side));
 };
 export const Contrarian: Strategy = (m, p, r) => {
-  const q = stormPricePpm(m);
-  if (q > 400000n && q < 600000n) return null;
-  const side = q >= 600000n ? "storm" : "calm";
-  const shares = held(m, p, side);
-  return shares
-    ? { kind: "sell", side, amount: min(shares, small(r)) }
-    : buy(side === "storm" ? "calm" : "storm", small(r));
+  const side = leader(m, r);
+  return noise(m, p, r, opposite(side), held(m, p, side) ? side : opposite(side));
 };
-export const Meteorologist: Strategy = (m, _p, r) => {
-  if (m.phase !== "live" || phaseAt(m, m.lastAt).phase !== "trading") return null;
+
+export const Meteorologist: Strategy = (m, p, r) => {
+  if (m.phase !== "live" || phaseAt(m, m.lastAt).phase !== "trading" || m.strike <= 0n) return null;
   const elapsed = max(1n, m.lastAt - m.openedAt + 1n);
-  const edge = forecastPayout(m, elapsed).stormPpm - stormPricePpm(m);
-  if (max(edge, -edge) < m.config.feePpm + 10000n) return null;
-  return buy(edge > 0n ? "storm" : "calm", small(r) / 3n);
+  const price = stormPricePpm(m);
+  const edge = forecastPayout(m, elapsed).stormPpm - price;
+  const gap = max(edge, -edge);
+  if (gap <= m.config.feePpm + 5000n) return null;
+  const target = (gap * BigInt(35 + Math.floor(r.next() * 15))) / 100n;
+  const wanted: Side = edge > 0n ? "storm" : "calm";
+  const wrong = opposite(wanted);
+  const low = minimum(m.collateral);
+  const selling = held(m, p, wrong) >= low;
+  const side = selling ? wrong : wanted;
+  const quote = selling ? quoteSell : quoteBuy;
+  let left = low;
+  let right = min(maximum(m.collateral), selling ? p[side] : p.balance);
+  if (right < left) return null;
+
+  // Price impact is monotone. Find the first quote that closes the desired
+  // fraction, or use the largest legal order if the forecast is far away.
+  while (left < right) {
+    const amount = (left + right) / 2n;
+    const q = quote(m, p, m.lastAt, side, amount);
+    if (!q.ok) return null;
+    const move = stormPricePpm({ ...m, ...q }) - price;
+    if (max(move, -move) < target) left = amount + 1n;
+    else right = amount;
+  }
+  const q = quote(m, p, m.lastAt, side, left);
+  if (!q.ok) return null;
+  const move = stormPricePpm({ ...m, ...q }) - price;
+  if (max(move, -move) >= gap) return null;
+  return { kind: selling ? "sell" : "buy", side, amount: left };
 };
+
 export interface Bot {
   owner: string;
   strategy: Strategy;
 }
+
+function budget(m: MarketView, players: PlayerView[], owners: Set<string>) {
+  if (m.phase === "idle") return (poolSize(m) * 6n) / 10n;
+  // Recover a lower bound on the opening seed even after a restart. Each
+  // buy added at most its unrounded net, each sale removed at least its
+  // unrounded gross. The leaderboard includes fully sold positions.
+  const net = PPM - m.config.feePpm;
+  if (net <= 0n) return 0n;
+  let seed = m.collateral;
+  let spent = 0n;
+  for (const p of players) {
+    if (p.seasonId !== m.seasonId) continue;
+    seed -= (p.invested * net) / PPM;
+    seed += (p.proceeds * PPM) / net;
+    if (owners.has(p.owner)) spent += p.invested;
+  }
+  seed = min(seed, seedCeiling(m));
+  // Unlock 20% immediately and the remaining 40% over the trading window.
+  const elapsed = max(0n, m.lastAt - m.openedAt);
+  return (seed * (20n * TRADE_SECONDS + 40n * elapsed)) / (100n * TRADE_SECONDS) - spent;
+}
+
 export class RunBots {
   private idleSince?: number;
   private nextAt = 0;
   private busy = false;
   private session = 0;
+  private makerTurn = false;
+  private previous?: MarketView;
+  private allowed?: (market: MarketView) => boolean;
+  private readonly quietUntil = { storm: 0, calm: 0 };
   private readonly owners: Set<string>;
   constructor(
     private readonly game: Game & { random: Random; log: Log },
     private bots: readonly Bot[],
-    private readonly cap = 100n * SHARE,
   ) {
     this.owners = new Set(bots.map((b) => b.owner));
   }
@@ -73,7 +160,29 @@ export class RunBots {
     // Keep retired owners in the gross season cap.
     for (const bot of bots) this.owners.add(bot.owner);
   }
+  // The adapter checks again after signing, just before sending.
+  canSendTrade() {
+    return !!this.previous && !!this.allowed?.(this.previous);
+  }
+  observe(m: MarketView) {
+    const previous = this.previous;
+    if (previous === m) return;
+    this.previous = m;
+    if (m.phase !== "live") return;
+    // Only the traded side's outstanding supply changes, for both buys
+    // and sales. Include our own fills conservatively, even during RPCs.
+    for (const side of ["storm", "calm"] as const) {
+      const reserve = side === "storm" ? "stormReserve" : "calmReserve";
+      const before =
+        previous?.phase === "live" && previous.seasonId === m.seasonId
+          ? previous.collateral - previous[reserve]
+          : 0n;
+      if (m.collateral - m[reserve] !== before)
+        this.quietUntil[side] = this.game.clock.nowMs() + 2000;
+    }
+  }
   async step(m: MarketView, visitors: number) {
+    this.observe(m);
     const { clock, random, store, log } = this.game;
     const now = clock.nowMs();
     const phase = phaseAt(m, seconds(clock)).phase;
@@ -88,35 +197,46 @@ export class RunBots {
     const session = this.session;
     const idleSince = this.idleSince;
     this.busy = true;
-    this.nextAt = now + 2500 + Math.floor(random.next() * 6500);
+    this.nextAt = now + 2500 + Math.floor(random.next() * 3200);
     try {
-      const bot = this.bots[Math.floor(random.next() * this.bots.length)];
-      const players = (await store.leaderboard()).filter((p) => this.owners.has(p.owner));
-      const me = players.find((p) => p.owner === bot.owner);
-      if (!me) return;
-      const intent = bot.strategy(m, me, random);
-      if (!intent || (phase === "idle" && intent.kind !== "buy")) return;
-      // Gross season investment survives full sales and server restarts.
-      const season = phase === "idle" ? m.seasonId + 1n : m.seasonId;
-      const spent = players.reduce((sum, p) => sum + (p.seasonId === season ? p.invested : 0n), 0n);
-      const seed = phase === "idle" ? min(m.config.seedMax, m.treasury / 10n) : m.collateral;
-      const remaining = min(this.cap, seed / 50n) - spent;
-      const amount =
-        intent.kind === "buy" ? min(intent.amount, min(me.balance, remaining)) : intent.amount;
-      if (amount < MIN_TRADE) return;
-      return await new PlaceTrade(this.game).run(
-        me.owner,
-        { ...intent, amount },
-        10000n,
-        (fresh) =>
+      const players = await store.leaderboard();
+      const remaining = budget(m, players, this.owners);
+      const others = this.bots.filter((b) => b.strategy !== Meteorologist);
+      const maker = this.bots.find((b) => b.strategy === Meteorologist);
+      const other = others[Math.floor(random.next() * others.length)];
+      const candidates = this.makerTurn || !other ? [maker, other] : [other];
+      this.makerTurn = phase === "idle" || !this.makerTurn;
+      for (const bot of candidates) {
+        if (!bot) continue;
+        const me = players.find((p) => p.owner === bot.owner);
+        if (!me) continue;
+        const intent = bot.strategy(m, me, random);
+        if (!intent || now < this.quietUntil[intent.side]) continue;
+        const pool = poolSize(m);
+        const available =
+          intent.kind === "buy" ? min(me.balance, remaining) : held(m, me, intent.side);
+        const amount = min(intent.amount, min(maximum(pool), available));
+        if (amount < minimum(pool)) continue;
+        this.allowed = (fresh) =>
           this.session === session &&
           this.idleSince === idleSince &&
           fresh.seasonId === m.seasonId &&
-          fresh.phase === m.phase,
-      );
+          phaseAt(fresh, seconds(clock)).phase === phase &&
+          poolSize(fresh) === pool &&
+          fresh.stormReserve === m.stormReserve &&
+          fresh.calmReserve === m.calmReserve &&
+          clock.nowMs() >= this.quietUntil[intent.side];
+        return await new PlaceTrade(this.game).run(
+          me.owner,
+          { ...intent, amount },
+          10000n,
+          this.allowed,
+        );
+      }
     } catch {
       log.warn("Bot skipped a trade.");
     } finally {
+      this.allowed = undefined;
       this.busy = false;
     }
   }

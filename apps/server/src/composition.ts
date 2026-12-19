@@ -33,7 +33,6 @@ export async function compose(
   const store = new SolanaPlayerStore(config, clients);
   const feed = new SolanaMarketFeed(config, clients.rollup);
   const botKeys = new Map<string, KeyPairSigner>();
-  let visitors = 0;
   const actions = new SolanaGameActions(
     config,
     clients,
@@ -44,7 +43,7 @@ export async function compose(
         return [...botKeys.values()];
       },
       beforeTrade: async () => {
-        if (!visitors) throw Error("No visitors");
+        if (!garden.canSendTrade()) throw Error("Bot order expired");
       },
     },
     {
@@ -99,10 +98,7 @@ export async function compose(
     changed: () => live.changed(),
   });
   const live = new Live(
-    (count) => {
-      visitors = count;
-      garden.visitors(count);
-    },
+    (count) => garden.visitors(count),
     () => garden.labels(),
   );
   const loop = new MarketLoop(feed, (snapshot) => observed.step(garden, snapshot), log);
@@ -140,7 +136,6 @@ export async function compose(
       spending.stop();
       live.close();
       garden.visitors(0);
-      visitors = 0;
       return loop.stop();
     },
     dispose: () => {

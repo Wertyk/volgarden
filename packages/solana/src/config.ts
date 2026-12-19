@@ -1,11 +1,17 @@
 import {
   type Address,
   address,
+  createDefaultRpcTransport,
   createKeyPairSignerFromBytes,
   createKeyPairSignerFromPrivateKeyBytes,
   createSolanaRpc,
+  createSolanaRpcFromTransport,
   getAddressEncoder,
   getProgramDerivedAddress,
+  isJsonRpcPayload,
+  isSolanaError,
+  type RpcTransport,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
 } from "@solana/kit";
 import { WIF } from "./addresses";
 import {
@@ -28,6 +34,10 @@ export async function tokenAccount(owner: Address, mint: Address) {
   });
   return ata;
 }
+const defaultBase = "https://rpc.magicblock.app/devnet";
+export const readFallback = (url: string) =>
+  url === defaultBase ? "https://api.devnet.solana.com" : undefined;
+
 export interface Network {
   admin: Address;
   feed: Address;
@@ -41,7 +51,7 @@ export async function createConfig({
   admin,
   feed = WIF,
   program = VOLGARDEN_PROGRAM_ADDRESS,
-  baseRpc = "https://api.devnet.solana.com",
+  baseRpc = defaultBase,
   baseWs = baseRpc.replace(/^http/, "ws"),
   rollupRpc = "https://devnet-eu.magicblock.app",
   rollupWs = rollupRpc.replace(/^http/, "ws"),
@@ -75,8 +85,81 @@ export interface Clients {
   base: GardenRpc;
   rollup: GardenRpc;
 }
+function retryDelay(header: string | null, attempt: number) {
+  const after = !header
+    ? 0
+    : /^\d+$/.test(header)
+      ? Number(header) * 1000
+      : Date.parse(header) - Date.now();
+  return Math.max(after || 0, 100 * 2 ** attempt) + Math.floor(Math.random() * 100);
+}
+
+function pause(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+type RpcRequest = Parameters<RpcTransport>[0];
+async function readWithBackoff<T>(transport: RpcTransport, request: RpcRequest) {
+  for (let attempt = 0; ; attempt++) {
+    request.signal?.throwIfAborted();
+    try {
+      return await transport<T>(request);
+    } catch (error) {
+      if (
+        attempt >= 2 ||
+        !isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) ||
+        error.context.statusCode !== 429
+      )
+        throw error;
+      const delay = retryDelay(error.context.headers.get("Retry-After"), attempt);
+      // A timeout beyond the signed timer range fires immediately on Node.
+      if (delay > 2147483647) throw error;
+      await pause(delay, request.signal);
+    }
+  }
+}
+
+function baseTransport(url: string): RpcTransport {
+  const primary = createDefaultRpcTransport({ url });
+  const alternate = readFallback(url);
+  const fallback = alternate && createDefaultRpcTransport({ url: alternate });
+  return async <T>(request: RpcRequest) => {
+    const { payload, signal } = request;
+    // A write can already have landed when the response is lost.
+    if (
+      !isJsonRpcPayload(payload) ||
+      !(payload.method.startsWith("get") || payload.method === "isBlockhashValid")
+    )
+      return primary<T>(request);
+    try {
+      return await readWithBackoff<T>(primary, request);
+    } catch (error) {
+      if (!fallback || signal?.aborted) throw error;
+      if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
+        const { statusCode } = error.context;
+        if (statusCode !== 429 && statusCode < 500) throw error;
+      } else if (!(error instanceof TypeError)) throw error;
+      return readWithBackoff<T>(fallback, request);
+    }
+  };
+}
+
 export function createClients(c: GardenConfig): Clients {
-  return { base: createSolanaRpc(c.baseRpc), rollup: createSolanaRpc(c.rollupRpc) };
+  return {
+    base: createSolanaRpcFromTransport(baseTransport(c.baseRpc)),
+    rollup: createSolanaRpc(c.rollupRpc),
+  };
 }
 
 export async function signerFromBytes(input: unknown) {

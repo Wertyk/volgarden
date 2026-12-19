@@ -5,6 +5,9 @@
 !tsconfig.base.json
 !apps
 !packages
+!evidence/
+evidence/*
+!evidence/season-*.json
 **/node_modules
 **/dist
 **/.env*

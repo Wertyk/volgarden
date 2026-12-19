@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import type { HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type Address, address, isAddress, isOffCurveAddress } from "@solana/kit";
-import type { GardenConfig, SponsoredKind } from "@volgarden/solana";
+import { type GardenConfig, readFallback, type SponsoredKind } from "@volgarden/solana";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
@@ -61,11 +61,14 @@ export function http(d: Dependencies) {
   }>();
   const { admin, baseRpc, baseWs, rollupRpc, rollupWs, program, feed, mint, market } = d.config;
   const origins = [baseRpc, baseWs, rollupRpc, rollupWs].map((u) => new URL(u).origin);
+  const fallback = readFallback(baseRpc);
+  if (fallback) origins.push(new URL(fallback).origin);
   app.use(
     "*",
     secureHeaders({
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
+        imgSrc: ["'self'", "data:"],
         connectSrc: ["'self'", ...new Set(origins)],
         frameAncestors: ["'none'"],
         baseUri: ["'none'"],

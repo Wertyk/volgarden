@@ -1,5 +1,13 @@
-import { hasPosition, MIN_TRADE } from "@volgarden/domain";
-import { type Bot, Breeze, Contrarian, Meteorologist, Momentum, RunBots } from "./bots";
+import { hasPosition, type MarketView } from "@volgarden/domain";
+import {
+  type Bot,
+  Breeze,
+  Contrarian,
+  Meteorologist,
+  Momentum,
+  minimumBalance,
+  RunBots,
+} from "./bots";
 import { RunKeeper } from "./keeper";
 import { type Game, GameError, type Log, type Random, type Snapshot } from "./ports";
 
@@ -23,6 +31,7 @@ export class RunGarden {
   private count = 0;
   private refreshAt = 0;
   private refreshing = false;
+  private nextJoinAt = 0;
   private constructor(
     private game: Services,
     private roster: Resident[],
@@ -49,7 +58,11 @@ export class RunGarden {
     this.count = count;
     if (!count) this.bots.stop();
   }
+  canSendTrade() {
+    return this.count > 0 && this.bots.canSendTrade();
+  }
   async step(snapshot: Snapshot) {
+    this.bots.observe(snapshot.market);
     const decision = await this.keeper.step(snapshot);
     // After each mutation wait for another snapshot. A slow join never locks the keeper.
     if (decision !== "idle" || !this.count || this.refreshing) return;
@@ -59,7 +72,7 @@ export class RunGarden {
         for (const bot of this.roster) {
           if (!this.count) break;
           try {
-            await this.ensure(bot);
+            await this.ensure(bot, snapshot.market);
           } catch (error) {
             this.game.log.warn("Bot registration deferred.", {
               action: "join",
@@ -83,16 +96,27 @@ export class RunGarden {
       });
     }
   }
-  private async ensure(bot: Resident) {
+  private async ensure(bot: Resident, m: MarketView) {
     // Walk the same sequence on every cold start. A position may still pay
     // out, so its owner stays active until the keeper has harvested it.
     while (this.count) {
       const location = await this.game.store.locate(bot.owner);
       if (!this.count) return;
-      if (location.where === "missing") return this.game.join(bot.owner);
+      if (location.where === "missing") {
+        const { clock } = this.game;
+        const wait = this.nextJoinAt - clock.nowMs();
+        if (wait > 0) await clock.sleep(wait);
+        if (!this.count) return;
+        try {
+          await this.game.join(bot.owner);
+        } finally {
+          this.nextJoinAt = clock.nowMs() + 600;
+        }
+        return;
+      }
       if (
         location.where !== "rollup" ||
-        location.player.balance >= MIN_TRADE ||
+        location.player.balance >= minimumBalance(m) ||
         hasPosition(location.player)
       )
         return;

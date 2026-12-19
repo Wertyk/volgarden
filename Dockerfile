@@ -9,6 +9,7 @@ COPY apps/web/package.json apps/web/
 RUN npx --yes pnpm@12.26.0 install --frozen-lockfile
 COPY packages/ packages/
 COPY apps/ apps/
+COPY evidence/ evidence/
 RUN npx --yes pnpm@12.26.0 --filter @volgarden/web build && \
     npx --yes pnpm@12.26.0 --filter @volgarden/server build
 
