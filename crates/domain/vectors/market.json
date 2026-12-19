@@ -1,0 +1,2862 @@
+[
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6098435117",
+      "collateral": "6196010004",
+      "fee": "0",
+      "out": "16722",
+      "storm_reserve": "4099412313"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6099425118",
+      "collateral": "6197000005",
+      "fee": "0",
+      "out": "1672100",
+      "storm_reserve": "4098746936"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "7146715601",
+      "collateral": "7244290488",
+      "fee": "0",
+      "out": "1649599141",
+      "storm_reserve": "3498110378"
+    },
+    "input": {
+      "amount": "1048290484",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "8195006086",
+      "collateral": "8292580973",
+      "fee": "0",
+      "out": "3145361634",
+      "storm_reserve": "3050638370"
+    },
+    "input": {
+      "amount": "2096580969",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "0",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "9999",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "10000",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6097827129",
+      "collateral": "6195402016",
+      "fee": "0",
+      "out": "597988",
+      "storm_reserve": "4099821048"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "1000001",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5497903473",
+      "collateral": "5595478360",
+      "fee": "0",
+      "out": "600521644",
+      "storm_reserve": "4547187875"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "1048290484",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "4951450574",
+      "collateral": "5049025461",
+      "fee": "0",
+      "out": "1146974543",
+      "storm_reserve": "5049025461"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "2096580969",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "18446744073709551615",
+      "side": "Storm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6087661984",
+      "collateral": "6184049902",
+      "fee": "100",
+      "out": "16578",
+      "storm_reserve": "4106666907"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6088642084",
+      "collateral": "6185030002",
+      "fee": "10001",
+      "out": "1657736",
+      "storm_reserve": "4106005849"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "7115948459",
+      "collateral": "7212336377",
+      "fee": "10386833",
+      "out": "1621734844",
+      "storm_reserve": "3513235116"
+    },
+    "input": {
+      "amount": "1038683208",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "8144244836",
+      "collateral": "8240632754",
+      "fee": "20773665",
+      "out": "3093614022",
+      "storm_reserve": "3069652315"
+    },
+    "input": {
+      "amount": "2077366417",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "0",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "9999",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "10000",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6087054947",
+      "collateral": "6183442865",
+      "fee": "5972",
+      "out": "591165",
+      "storm_reserve": "4107076449"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "1000001",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5493296600",
+      "collateral": "5589684518",
+      "fee": "5943555",
+      "out": "588411929",
+      "storm_reserve": "4551001309"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "1038683208",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "4952038303",
+      "collateral": "5048426221",
+      "fee": "11356138",
+      "out": "1124257643",
+      "storm_reserve": "5048426221"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "2077366417",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "18446744073709551615",
+      "side": "Storm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6057713322",
+      "collateral": "6150828332",
+      "fee": "378",
+      "out": "16177",
+      "storm_reserve": "4126969812"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6058665923",
+      "collateral": "6151780933",
+      "fee": "37778",
+      "out": "1617659",
+      "storm_reserve": "4126320931"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "7031397524",
+      "collateral": "7124512534",
+      "fee": "38227347",
+      "out": "1545189232",
+      "storm_reserve": "3555480959"
+    },
+    "input": {
+      "amount": "1011921171",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "8005091350",
+      "collateral": "8098206360",
+      "fee": "76454693",
+      "out": "2951351559",
+      "storm_reserve": "3123012458"
+    },
+    "input": {
+      "amount": "2023842343",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "0",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "9999",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "10000",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6057108938",
+      "collateral": "6150223948",
+      "fee": "22469",
+      "out": "572293",
+      "storm_reserve": "4127381606"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "1000001",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5480463846",
+      "collateral": "5573578856",
+      "fee": "21806390",
+      "out": "555433464",
+      "storm_reserve": "4561657684"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "1011921171",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "4953659252",
+      "collateral": "5046774262",
+      "fee": "41707488",
+      "out": "1062336960",
+      "storm_reserve": "5046774262"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "2023842343",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "18446744073709551615",
+      "side": "Storm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6098410241",
+      "collateral": "6196010004",
+      "fee": "0",
+      "out": "24876",
+      "storm_reserve": "4099429035"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6096937847",
+      "collateral": "6197000005",
+      "fee": "0",
+      "out": "2487271",
+      "storm_reserve": "4100419036"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6026700971",
+      "collateral": "6244787447",
+      "fee": "0",
+      "out": "120511589",
+      "storm_reserve": "4148206478"
+    },
+    "input": {
+      "amount": "48787443",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5956644321",
+      "collateral": "6293574891",
+      "fee": "0",
+      "out": "239355683",
+      "storm_reserve": "4196993922"
+    },
+    "input": {
+      "amount": "97574887",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "0",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "9999",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "10000",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6099023153",
+      "collateral": "6195598039",
+      "fee": "0",
+      "out": "401965",
+      "storm_reserve": "4099017070"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "1000001",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6127656611",
+      "collateral": "6176444055",
+      "fee": "0",
+      "out": "19555949",
+      "storm_reserve": "4079863086"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "48787443",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6157000004",
+      "collateral": "6157000004",
+      "fee": "0",
+      "out": "39000000",
+      "storm_reserve": "4060419035"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "97574887",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "97574887",
+      "calm_reserve": "6098425117",
+      "collateral": "6196000004",
+      "fee_ppm": "0",
+      "shares": "18446744073709551615",
+      "side": "Calm",
+      "storm": "2096580969",
+      "storm_reserve": "4099419035"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6087637409",
+      "collateral": "6184049902",
+      "fee": "100",
+      "out": "24575",
+      "storm_reserve": "4106683485"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6086184882",
+      "collateral": "6185030002",
+      "fee": "10001",
+      "out": "2457202",
+      "storm_reserve": "4107663585"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6017737012",
+      "collateral": "6231752021",
+      "fee": "481940",
+      "out": "117627091",
+      "storm_reserve": "4154385604"
+    },
+    "input": {
+      "amount": "48193959",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5949409617",
+      "collateral": "6279464040",
+      "fee": "963880",
+      "out": "233666505",
+      "storm_reserve": "4202097623"
+    },
+    "input": {
+      "amount": "96387918",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "0",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "9999",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "10000",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6088249270",
+      "collateral": "6183637187",
+      "fee": "4029",
+      "out": "398786",
+      "storm_reserve": "4106270770"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "1000001",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6116486388",
+      "collateral": "6164680347",
+      "fee": "193597",
+      "out": "19166058",
+      "storm_reserve": "4087313930"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "48193959",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6145430003",
+      "collateral": "6145430003",
+      "fee": "386100",
+      "out": "38223899",
+      "storm_reserve": "4068063586"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "96387918",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "96387918",
+      "calm_reserve": "6087652084",
+      "collateral": "6184040002",
+      "fee_ppm": "10000",
+      "shares": "18446744073709551615",
+      "side": "Calm",
+      "storm": "2077366417",
+      "storm_reserve": "4106673585"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "amount": "0",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "amount": "9999",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6057689577",
+      "collateral": "6150828332",
+      "fee": "378",
+      "out": "23745",
+      "storm_reserve": "4126985989"
+    },
+    "input": {
+      "amount": "10000",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6056291649",
+      "collateral": "6151780933",
+      "fee": "37778",
+      "out": "2374274",
+      "storm_reserve": "4127938590"
+    },
+    "input": {
+      "amount": "1000001",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5992652911",
+      "collateral": "6195617412",
+      "fee": "1758803",
+      "out": "109849491",
+      "storm_reserve": "4171775069"
+    },
+    "input": {
+      "amount": "46557505",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "calm_reserve": "5928984376",
+      "collateral": "6240416114",
+      "fee": "3517606",
+      "out": "218316728",
+      "storm_reserve": "4216573771"
+    },
+    "input": {
+      "amount": "93115010",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "InsufficientBalance"
+    },
+    "input": {
+      "amount": "18446744073709551615",
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_buy"
+  },
+  {
+    "expected": {
+      "error": "ZeroAmount"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "0",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "9999",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "TradeTooSmall"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "10000",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6058298511",
+      "collateral": "6150413520",
+      "fee": "15307",
+      "out": "389883",
+      "storm_reserve": "4126571177"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "1000001",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6085446697",
+      "collateral": "6132004202",
+      "fee": "710756",
+      "out": "18103752",
+      "storm_reserve": "4108161859"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "46557505",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_reserve": "6113292014",
+      "collateral": "6113292014",
+      "fee": "1417646",
+      "out": "36109050",
+      "storm_reserve": "4089449671"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "93115010",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "error": "InsufficientShares"
+    },
+    "input": {
+      "balance": "98803999996",
+      "calm": "93115010",
+      "calm_reserve": "6057703700",
+      "collateral": "6150818710",
+      "fee_ppm": "37777",
+      "shares": "18446744073709551615",
+      "side": "Calm",
+      "storm": "2023842343",
+      "storm_reserve": "4126976367"
+    },
+    "kind": "quote_sell"
+  },
+  {
+    "expected": {
+      "calm_ppm": "1000000",
+      "storm_ppm": "0"
+    },
+    "input": {
+      "k": "1000000",
+      "v": "0"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "1000000",
+      "storm_ppm": "0"
+    },
+    "input": {
+      "k": "4000000000000000",
+      "v": "1"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "900000",
+      "storm_ppm": "100000"
+    },
+    "input": {
+      "k": "3",
+      "v": "1"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "692308",
+      "storm_ppm": "307692"
+    },
+    "input": {
+      "k": "3",
+      "v": "2"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "307693",
+      "storm_ppm": "692307"
+    },
+    "input": {
+      "k": "2",
+      "v": "3"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "200000",
+      "storm_ppm": "800000"
+    },
+    "input": {
+      "k": "1",
+      "v": "2"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "500000",
+      "storm_ppm": "500000"
+    },
+    "input": {
+      "k": "1000000",
+      "v": "1000000"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "500000",
+      "storm_ppm": "500000"
+    },
+    "input": {
+      "k": "4000000000000000",
+      "v": "4000000000000000"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "1",
+      "storm_ppm": "999999"
+    },
+    "input": {
+      "k": "1000000",
+      "v": "4000000000000000"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "1",
+      "storm_ppm": "999999"
+    },
+    "input": {
+      "k": "1",
+      "v": "18446744073709551615"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "500000",
+      "storm_ppm": "500000"
+    },
+    "input": {
+      "k": "18446744073709551615",
+      "v": "18446744073709551615"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "calm_ppm": "984616",
+      "storm_ppm": "15384"
+    },
+    "input": {
+      "k": "987654321",
+      "v": "123456789"
+    },
+    "kind": "payout_ppm"
+  },
+  {
+    "expected": {
+      "amount": "1"
+    },
+    "input": {
+      "calm": "1",
+      "storm": "1",
+      "storm_ppm": "500000"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "0"
+    },
+    "input": {
+      "calm": "0",
+      "storm": "1",
+      "storm_ppm": "500000"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "1"
+    },
+    "input": {
+      "calm": "1",
+      "storm": "0",
+      "storm_ppm": "0"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "0"
+    },
+    "input": {
+      "calm": "12",
+      "storm": "0",
+      "storm_ppm": "1000000"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "985147"
+    },
+    "input": {
+      "calm": "0",
+      "storm": "1970295",
+      "storm_ppm": "500000"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "8005183"
+    },
+    "input": {
+      "calm": "9876543",
+      "storm": "1234567",
+      "storm_ppm": "216543"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "amount": "18446744073709551615"
+    },
+    "input": {
+      "calm": "18446744073709551615",
+      "storm": "18446744073709551615",
+      "storm_ppm": "123456"
+    },
+    "kind": "payout"
+  },
+  {
+    "expected": {
+      "k": "1000000"
+    },
+    "input": {
+      "rate": "0",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "1000000"
+    },
+    "input": {
+      "rate": "999999",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "1000000"
+    },
+    "input": {
+      "rate": "1000000",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "1000001"
+    },
+    "input": {
+      "rate": "1000001",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "1316872098"
+    },
+    "input": {
+      "rate": "987654321",
+      "strike_mul_ppm": "1333333"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "3999999999999999"
+    },
+    "input": {
+      "rate": "3999999999999999",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "4000000000000000"
+    },
+    "input": {
+      "rate": "4000000000000000",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "4000000000000000"
+    },
+    "input": {
+      "rate": "4000000000000001",
+      "strike_mul_ppm": "1000000"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "k": "4000000000000000"
+    },
+    "input": {
+      "rate": "18446744073709551615",
+      "strike_mul_ppm": "18446744073709551615"
+    },
+    "kind": "strike"
+  },
+  {
+    "expected": {
+      "bell": "0",
+      "calm_ppm": "500000",
+      "escrow": "56257621",
+      "pool": "5000294600",
+      "storm_ppm": "500000",
+      "v": "0",
+      "void": true
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "0",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "0",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1112145",
+      "balance": "999988688",
+      "escrow": "55145476",
+      "open_positions": "1",
+      "pnl": "-11312",
+      "treasury": "100000865836"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "56257621",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "55145475",
+      "balance": "999145475",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "-854525",
+      "treasury": "100000865837"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "55145476",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "0",
+      "calm_ppm": "500000",
+      "escrow": "56257621",
+      "pool": "5000294600",
+      "storm_ppm": "500000",
+      "v": "0",
+      "void": true
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "99",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "0",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844",
+        "11538076844"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1112145",
+      "balance": "999988688",
+      "escrow": "55145476",
+      "open_positions": "1",
+      "pnl": "-11312",
+      "treasury": "100000865836"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "56257621",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "55145475",
+      "balance": "999145475",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "-854525",
+      "treasury": "100000865837"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "55145476",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "0",
+      "calm_ppm": "500000",
+      "escrow": "56257621",
+      "pool": "5000294600",
+      "storm_ppm": "500000",
+      "v": "0",
+      "void": true
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "100",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "0",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744"
+      ],
+      "timeout": true
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1112145",
+      "balance": "999988688",
+      "escrow": "55145476",
+      "open_positions": "1",
+      "pnl": "-11312",
+      "treasury": "100000865836"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "56257621",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "55145475",
+      "balance": "999145475",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "-854525",
+      "treasury": "100000865837"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "55145476",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "500000",
+      "treasury": "100000865836"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "90",
+      "calm_ppm": "557575",
+      "escrow": "62507712",
+      "pool": "4994044509",
+      "storm_ppm": "442425",
+      "v": "109972365",
+      "void": false
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "100",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "0",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744",
+        "11557701744"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1012234",
+      "balance": "999888777",
+      "escrow": "61495478",
+      "open_positions": "1",
+      "pnl": "-111223",
+      "treasury": "99994615745"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "62507712",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "442425",
+      "treasury": "99994615745"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "61495477",
+      "balance": "1005495477",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "5495477",
+      "treasury": "99994615746"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "61495478",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "442425",
+      "treasury": "99994615745"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "119",
+      "calm_ppm": "588748",
+      "escrow": "65891717",
+      "pool": "4990660504",
+      "storm_ppm": "411252",
+      "v": "103182084",
+      "void": false
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "107",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "29",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11577317785",
+        "11596933826",
+        "11616549867",
+        "11636165908",
+        "11655781949",
+        "12362225190",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090",
+        "12381850090"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "958139",
+      "balance": "999834682",
+      "escrow": "64933578",
+      "open_positions": "1",
+      "pnl": "-165318",
+      "treasury": "99991231740"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "65891717",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "411252",
+      "treasury": "99991231740"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "64933576",
+      "balance": "1008933576",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "8933576",
+      "treasury": "99991231742"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "64933578",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "411252",
+      "treasury": "99991231740"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "106",
+      "calm_ppm": "532322",
+      "escrow": "59766357",
+      "pool": "4996785864",
+      "storm_ppm": "467678",
+      "v": "115718225",
+      "void": false
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "120",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "16",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11577317785",
+        "11596933826",
+        "11616549867",
+        "11636165908",
+        "11655781949",
+        "12362225190",
+        "12381850090",
+        "12401466131",
+        "12421082172",
+        "12440698213",
+        "12460314254",
+        "12479930295",
+        "13186373536",
+        "13205998436",
+        "13225614477",
+        "13245230518",
+        "13264846559",
+        "13284462600",
+        "13304078641",
+        "14010521882"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1056056",
+      "balance": "999932599",
+      "escrow": "58710301",
+      "open_positions": "1",
+      "pnl": "-67401",
+      "treasury": "99997357100"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "59766357",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "467678",
+      "treasury": "99997357100"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "58710299",
+      "balance": "1002710299",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "2710299",
+      "treasury": "99997357102"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "58710301",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "467678",
+      "treasury": "99997357100"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "119",
+      "calm_ppm": "527881",
+      "escrow": "59284261",
+      "pool": "4997267960",
+      "storm_ppm": "472119",
+      "v": "116754349",
+      "void": false
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "120",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "299",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11577317785",
+        "11596933826",
+        "11616549867",
+        "11636165908",
+        "11655781949",
+        "12362225190",
+        "12381850090",
+        "12401466131",
+        "12421082172",
+        "12440698213",
+        "12460314254",
+        "12479930295",
+        "13186373536",
+        "13205998436",
+        "13225614477",
+        "13245230518",
+        "13264846559",
+        "13284462600",
+        "13304078641",
+        "14010521882"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1063763",
+      "balance": "999940306",
+      "escrow": "58220498",
+      "open_positions": "1",
+      "pnl": "-59694",
+      "treasury": "99997839196"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "59284261",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "472119",
+      "treasury": "99997839196"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "58220497",
+      "balance": "1002220497",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "2220497",
+      "treasury": "99997839197"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "58220498",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "472119",
+      "treasury": "99997839196"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "bell": "105",
+      "calm_ppm": "528435",
+      "escrow": "59344401",
+      "pool": "4997207820",
+      "storm_ppm": "471565",
+      "v": "116624765",
+      "void": false
+    },
+    "input": {
+      "calm_reserve": "4946016783",
+      "collateral": "5056552221",
+      "covered_seconds": "120",
+      "k": "123456789",
+      "open_positions": "2",
+      "randomness_u64": "18446744073709551615",
+      "storm_reserve": "5054572417",
+      "sum_sq_90_to_119": [
+        "10007485257",
+        "10713928498",
+        "10733553398",
+        "10753169439",
+        "10772785480",
+        "10792401521",
+        "10812017562",
+        "10831633603",
+        "11538076844",
+        "11557701744",
+        "11577317785",
+        "11596933826",
+        "11616549867",
+        "11636165908",
+        "11655781949",
+        "12362225190",
+        "12381850090",
+        "12401466131",
+        "12421082172",
+        "12440698213",
+        "12460314254",
+        "12479930295",
+        "13186373536",
+        "13205998436",
+        "13225614477",
+        "13245230518",
+        "13264846559",
+        "13284462600",
+        "13304078641",
+        "14010521882"
+      ],
+      "timeout": false
+    },
+    "kind": "settlement"
+  },
+  {
+    "expected": {
+      "amount": "1062801",
+      "balance": "999939344",
+      "escrow": "58281600",
+      "open_positions": "1",
+      "pnl": "-60656",
+      "treasury": "99997779056"
+    },
+    "input": {
+      "balance": "998876543",
+      "calm": "244487",
+      "escrow": "59344401",
+      "invested": "1123457",
+      "open_positions": "2",
+      "proceeds": "0",
+      "storm": "1979804",
+      "storm_ppm": "471565",
+      "treasury": "99997779056"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "amount": "58281598",
+      "balance": "1002281598",
+      "escrow": "0",
+      "open_positions": "0",
+      "pnl": "2281598",
+      "treasury": "99997779058"
+    },
+    "input": {
+      "balance": "944000000",
+      "calm": "110290951",
+      "escrow": "58281600",
+      "invested": "56000000",
+      "open_positions": "1",
+      "proceeds": "0",
+      "storm": "0",
+      "storm_ppm": "471565",
+      "treasury": "99997779056"
+    },
+    "kind": "harvest"
+  },
+  {
+    "expected": {
+      "error": "WarmingUp",
+      "measured_seconds": "2",
+      "n": "3",
+      "rate": "50000000000000",
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "3",
+      "flat_seconds": "0",
+      "initial_price": "10000",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ],
+        [
+          "1",
+          "10100"
+        ],
+        [
+          "3",
+          "10201"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "error": "WarmingUp",
+      "measured_seconds": "1",
+      "n": "600",
+      "rate": "9983360960",
+      "second_sum": "10000000000"
+    },
+    "input": {
+      "buy_at": "3600",
+      "flat_seconds": "0",
+      "initial_price": "10000",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "3600",
+          "10060"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "error": "WarmingUp",
+      "measured_seconds": "299",
+      "n": "1",
+      "rate": "0",
+      "second_sum": "100000000000000"
+    },
+    "input": {
+      "buy_at": "0",
+      "flat_seconds": "299",
+      "initial_price": "10000",
+      "rate_window": "1",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "100000000000000",
+      "measured_seconds": "300",
+      "n": "1",
+      "opened_at": "1",
+      "rate": "100000000000000",
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "1",
+      "flat_seconds": "299",
+      "initial_price": "10000",
+      "rate_window": "1",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ],
+        [
+          "1",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "333333333333",
+      "measured_seconds": "300",
+      "n": "300",
+      "opened_at": "1",
+      "rate": "333333333333",
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "-3599",
+      "flat_seconds": "299",
+      "initial_price": "10000",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ],
+        [
+          "1",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "165562913907",
+      "measured_seconds": "301",
+      "n": "302",
+      "opened_at": "2",
+      "rate": "165562913907",
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "2",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "8585345856",
+      "measured_seconds": "301",
+      "n": "1800",
+      "opened_at": "3600",
+      "rate": "8585345856",
+      "second_sum": "10000000000"
+    },
+    "input": {
+      "buy_at": "3600",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "rate_window": "1800",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "3600",
+          "10060"
+        ]
+      ]
+    },
+    "kind": "opening"
+  }
+]
