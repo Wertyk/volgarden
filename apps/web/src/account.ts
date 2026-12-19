@@ -154,7 +154,12 @@ export function useAccount(
   const [problem, setProblem] = useState<Problem>();
   const error = problem?.message ?? "";
   const retryAt = problem?.retryAt;
-  const [receipt, setReceipt] = useState<{ seasonId: bigint; text: string }>();
+  const [receipt, setReceipt] = useState<{
+    seasonId: bigint;
+    text: string;
+    before: PlayerView;
+    plant: PlayerView;
+  }>();
   const [last, setLast] = useState<TransactionLink>();
   const [lastTrade, setLastTrade] = useState<string>();
   const pending = !!cash && cash.stage !== "done";
@@ -314,8 +319,17 @@ export function useAccount(
         }
         setLast({ signature: result.signature, layer: "rollup" });
         setLastTrade(new Date().toLocaleTimeString("en-GB"));
+        // The confirmed fill can reach us before either player read. Use it
+        // only for the garden, and only while the pre-trade player is current.
+        const position =
+          player.seasonId === season
+            ? player
+            : { ...player, seasonId: season, storm: 0n, calm: 0n };
+        const delta = intent.kind === "sell" ? -intent.amount : result.out;
         setReceipt({
           seasonId: result.seasonId,
+          before: player,
+          plant: { ...position, [intent.side]: position[intent.side] + delta },
           text:
             intent.kind === "sell"
               ? `Sold for ${format(result.out)}\u00a0DEW`

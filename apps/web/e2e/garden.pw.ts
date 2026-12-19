@@ -596,7 +596,112 @@ test("fits the garden at the other target sizes", async ({ page }, info) => {
   }
 });
 
-test("times visible storm frames with the cached landscape", async ({ page }, info) => {
+declare global {
+  interface Window {
+    gardenStates: { at: number; paper: boolean; win: string | null; animating: boolean }[];
+  }
+}
+
+async function recordGarden(page: Page) {
+  await page.addInitScript(() => {
+    window.gardenStates = [];
+    new MutationObserver((mutations) => {
+      const market = document.querySelector(".market");
+      const canvas = document.querySelector(".scene canvas");
+      if (!market || !canvas) return;
+      let paper = market.classList.contains("paper");
+      let win = canvas.getAttribute("data-win");
+      let animating = canvas.getAttribute("data-animating") === "true";
+      // Reconstruct intermediate states even when several writes share a callback.
+      const batch = [{ paper, win, animating }];
+      for (const { target, attributeName, oldValue } of mutations.reverse()) {
+        if (target === market && attributeName === "class")
+          paper = oldValue?.split(/\s+/).includes("paper") ?? false;
+        else if (target === canvas && attributeName === "data-win") win = oldValue;
+        else if (target === canvas && attributeName === "data-animating")
+          animating = oldValue === "true";
+        else continue;
+        batch.push({ paper, win, animating });
+      }
+      for (const state of batch.reverse()) {
+        const last = window.gardenStates.at(-1);
+        if (!last && state.win === null && !state.paper && !state.animating) continue;
+        if (
+          last?.paper !== state.paper ||
+          last.win !== state.win ||
+          last.animating !== state.animating
+        )
+          window.gardenStates.push({ at: performance.now(), ...state });
+      }
+    }).observe(document, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["class", "data-win", "data-animating"],
+      attributeOldValue: true,
+    });
+  });
+}
+
+for (const [mode, effect] of [
+  ["storm-win", "storm"],
+  ["calm-win", "calm"],
+  ["both-win", "both"],
+  ["loss", ""],
+] as const) {
+  test(`shows ${mode} once, after the paper flash, and keeps the plant after harvest`, async ({
+    page,
+  }, info) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await recordGarden(page);
+    await page.goto(`/?fake=${mode}`);
+    const canvas = page.locator(".scene canvas");
+    await expect(page.locator(".plant.own")).toHaveCount(effect === "both" ? 2 : 1);
+    // Time the in-flight screenshot from the recorded start, even if the driver was busy.
+    await page.waitForFunction(
+      (effect) => {
+        const states = window.gardenStates;
+        if (!effect) return states.some((s, i) => !s.paper && states[i - 1]?.paper);
+        const start = states.find((s) => s.win === effect);
+        return start && performance.now() - start.at >= (effect === "calm" ? 550 : 1200);
+      },
+      effect,
+      { polling: "raf", timeout: 8000 },
+    );
+    await expect(page.locator(".result b")).toContainText(effect ? "+" : "−");
+    await capture(page, info, mode);
+    await expect(page.locator(".result b")).toContainText("Your season", { timeout: 8000 });
+    await expect(page.locator(".plant.own")).toHaveCount(effect === "both" ? 2 : 1);
+    await expect(canvas).toHaveAttribute("data-animating", "false");
+    await expect(canvas).toHaveAttribute("data-win", effect);
+    await capture(page, info, `${mode}-settled`);
+    const states = await page.evaluate(() => window.gardenStates);
+    const changes = states.filter(
+      (s, i) => s.paper !== states[i - 1]?.paper || s.win !== states[i - 1]?.win,
+    );
+    expect(changes.map(({ paper, win }) => ({ paper, win }))).toEqual([
+      { paper: false, win: "" },
+      { paper: true, win: "" },
+      { paper: false, win: "" },
+      ...(effect ? [{ paper: false, win: effect }] : []),
+    ]);
+    if (effect)
+      expect(states).toContainEqual(expect.objectContaining({ win: effect, animating: true }));
+    await page.locator(".order.calm").click();
+    await expect(page.locator(".phase")).toContainText("Trading open");
+    await expect(canvas).toHaveAttribute("data-win", "");
+  });
+}
+
+test("reduced motion goes straight to the cactus in bloom", async ({ page }) => {
+  await recordGarden(page);
+  await page.goto("/?fake=calm-win");
+  await expect(page.locator("canvas")).toHaveAttribute("data-win", "calm", { timeout: 8000 });
+  await expect(page.locator("canvas")).toHaveAttribute("data-animating", "false");
+  const states = await page.evaluate(() => window.gardenStates);
+  expect(states.filter((s) => s.paper || s.animating)).toEqual([]);
+});
+
+async function timePaints(page: Page) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   // Time actual paint callbacks, excluding RAF polls that received no new data.
   await page.addInitScript(() => {
@@ -614,9 +719,19 @@ test("times visible storm frames with the cached landscape", async ({ page }, in
         painted = false;
         const start = performance.now();
         callback(time);
-        if (painted) performance.measure("storm-frame", { start });
+        if (painted) {
+          const duration = performance.now() - start;
+          performance.measure("storm-frame", { start, duration });
+          const canvas = document.querySelector("canvas");
+          if (canvas?.dataset.animating === "true")
+            performance.measure(canvas.dataset.win ? "petals" : "growth", { start, duration });
+        }
       });
   });
+}
+
+test("times visible storm frames with the cached landscape", async ({ page }, info) => {
+  await timePaints(page);
   await page.goto("/?fake=storm");
   await play(page);
   await expect(page.locator(".balance")).toBeVisible();
@@ -641,3 +756,44 @@ test("times visible storm frames with the cached landscape", async ({ page }, in
   }
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 });
+
+for (const rate of [1, 4]) {
+  test(`times a full bush growing and petals falling at ${rate}x CPU`, async ({ page }, info) => {
+    await timePaints(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    for (const effect of ["growth", "petals"]) {
+      if (effect === "growth") {
+        await page.goto("/?fake=storm");
+        await play(page);
+        await page.getByRole("button", { name: "Max", exact: true }).click();
+        await page.evaluate(() => performance.clearMeasures("growth"));
+        await page.locator(".order.storm").click();
+        await expect(page.locator(".plant.own")).toBeVisible();
+      } else {
+        await page.goto("/?fake=storm-win");
+        await expect(page.locator("canvas")).toHaveAttribute("data-win", "storm", {
+          timeout: 8000,
+        });
+      }
+      // timePaints keeps the evidence of an animated frame after growth has ended.
+      await page.waitForFunction((name) => performance.getEntriesByName(name).length > 0, effect);
+      await expect(page.locator("canvas")).toHaveAttribute("data-animating", "false");
+      const frames = await page.evaluate(
+        (name) =>
+          performance
+            .getEntriesByName(name)
+            .map((e) => e.duration)
+            .sort((a, b) => a - b),
+        effect,
+      );
+      await info.attach(`${effect}-frame-ms-${rate}x.json`, {
+        contentType: "application/json",
+        body: JSON.stringify(frames),
+      });
+      expect.soft(frames.length).toBeGreaterThan(effect === "growth" ? 10 : 30);
+      expect.soft(frames[Math.floor(frames.length * 0.95)]).toBeLessThan(rate === 1 ? 4 : 8);
+    }
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+}

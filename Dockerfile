@@ -10,6 +10,7 @@ RUN npx --yes pnpm@12.26.0 install --frozen-lockfile
 COPY packages/ packages/
 COPY apps/ apps/
 COPY evidence/ evidence/
+ARG SITE_URL=https://volgarden.fly.dev
 RUN npx --yes pnpm@12.26.0 --filter @volgarden/web build && \
     npx --yes pnpm@12.26.0 --filter @volgarden/server build
 

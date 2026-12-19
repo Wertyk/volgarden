@@ -40,6 +40,7 @@ interface Page {
   now?: bigint;
   refresh?: () => Promise<void>;
   players: PlayerView[];
+  epoch?: number;
   age: number;
   frozen: boolean;
   unavailable: boolean;
@@ -58,6 +59,17 @@ export function useFeed() {
     let chainNow: bigint | undefined;
     let players: PlayerView[] = [];
     let scanFailed = false;
+    let generation = 0;
+    let epoch: number | undefined;
+    let lastScan = 0;
+    // Keep displaying the last scan through an interruption. Only a fresh
+    // pair of scans in the same generation can establish a share change.
+    const interrupt = () => {
+      generation++;
+      epoch = undefined;
+      lastScan = 0;
+      dirty = true;
+    };
     let polling = false;
     let lastPoll = 0;
     let unsubscribe = () => {};
@@ -68,16 +80,22 @@ export function useFeed() {
       const season = tape.current.market.seasonId;
       if (tape.current.market.phase === "idle" && players.length) return;
       lastPoll = Date.now();
+      const started = generation;
       polling = true;
       try {
         const list = await session.positions();
         if (
           !closed &&
           current === session &&
+          generation === started &&
           season === tape.current?.market.seasonId &&
           status === "online"
         ) {
           if (tape.current.market.phase !== "idle" || !players.length) players = list;
+          const now = Date.now();
+          if (lastScan && now - lastScan > 3500) generation++;
+          lastScan = now;
+          epoch = document.hidden ? undefined : generation;
           scanFailed = false;
           dirty = true;
         }
@@ -95,7 +113,10 @@ export function useFeed() {
         current.mode !== "recorded" && !!received && (status !== "online" || now - received > 3500);
       const age = Math.max(0, Math.floor((now - received) / 1000));
       if (frozen && chainNow !== undefined) {
-        setPage((last) => (last.frozen && last.age === age ? last : { ...last, frozen, age }));
+        if (epoch !== undefined) interrupt();
+        setPage((last) =>
+          last.frozen && last.age === age ? last : { ...last, frozen, age, epoch },
+        );
         return;
       }
       if (!frozen && now - lastPoll > 1250) void scan(current);
@@ -111,11 +132,13 @@ export function useFeed() {
         refresh,
         observation: tape.current,
         players,
+        epoch,
         frozen,
         scanFailed,
         age,
       });
     };
+    document.addEventListener("visibilitychange", interrupt);
     const interval = setInterval(update, 250);
     const deliver = ({ market, slot }: Snapshot) => {
       if (closed || !current || (current.mode !== "recorded" && slot < lastSlot)) return;
@@ -123,10 +146,12 @@ export function useFeed() {
       lastSlot = slot;
       current.time.now(market, current.clock);
       const last = tape.current?.market;
+      if (received && Date.now() - received > 3500 && epoch !== undefined) interrupt();
       if (
         last &&
         (market.seasonId !== last.seasonId || market.seasonSamples < last.seasonSamples)
       ) {
+        if (last.phase !== "idle" || market.seasonId !== last.seasonId + 1n) interrupt();
         players = [];
         lastPoll = 0;
       }
@@ -165,6 +190,7 @@ export function useFeed() {
         },
         (value) => {
           if (current !== session) return;
+          if (status === "online" && value !== status) interrupt();
           status = value;
           dirty = true;
         },
@@ -193,6 +219,7 @@ export function useFeed() {
     }, fallback);
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", interrupt);
       clearInterval(interval);
       clearTimeout(timer);
       unsubscribe();

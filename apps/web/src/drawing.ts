@@ -1,5 +1,6 @@
 import { type MarketView, SEASON_SECONDS, TRADE_SECONDS } from "@volgarden/domain";
-import { type Bed, moonPosition, type Stage } from "./geometry";
+import type { MovingBed } from "./garden";
+import { flowerRadius, moonPosition, type Stage } from "./geometry";
 import { type Observation, plate, voidPending } from "./model";
 
 type Pen = CanvasRenderingContext2D;
@@ -337,8 +338,29 @@ function leafAt(c: Pen, p: Palette, x: number, y: number, dir: number, s: number
   c.restore();
   c.restore();
 }
+interface Tip {
+  x: number;
+  y: number;
+  r: number;
+}
+
+interface Cut {
+  index: number;
+  kind: "stem" | "leaf" | "flower" | "pad";
+  x: number;
+  y: number;
+  radius: number;
+  draw: (c: Pen) => void;
+}
+
+interface Engraving {
+  cuts: Cut[];
+  tips: Tip[];
+}
+
 function poppy(
-  c: Pen,
+  art: Engraving,
+  index: number,
   p: Palette,
   x: number,
   g: number,
@@ -355,31 +377,63 @@ function poppy(
     (1 - t) * (1 - t) * x + 2 * (1 - t) * t * (x + lean * h * 0.12) + t * t * hx,
     (1 - t) * (1 - t) * g + 2 * (1 - t) * t * (g - h * 0.62) + t * t * hy,
   ];
-  c.globalAlpha = 1;
-  c.lineCap = "round";
-  for (const [lw, col] of [
-    [r * 0.13 + 2, p.leafLine],
-    [Math.max(0.5, r * 0.13 - 0.6), p.leaf],
-  ] as const) {
-    c.strokeStyle = col;
-    c.lineWidth = lw;
-    c.beginPath();
-    c.moveTo(x, g);
-    c.quadraticCurveTo(x + lean * h * 0.12, g - h * 0.62, hx, hy);
-    c.stroke();
-  }
+  const tip = { x: hx, y: hy, r };
+  art.tips[index] = tip;
+  art.cuts.push({
+    index,
+    kind: "stem",
+    x,
+    y: g,
+    radius: Math.abs(hx - x) + r * 0.1 + 3,
+    draw(c) {
+      c.globalAlpha = 1;
+      c.lineCap = "round";
+      for (const [lw, col] of [
+        [r * 0.13 + 2, p.leafLine],
+        [Math.max(0.5, r * 0.13 - 0.6), p.leaf],
+      ] as const) {
+        c.strokeStyle = col;
+        c.lineWidth = lw;
+        c.beginPath();
+        c.moveTo(x, g);
+        c.quadraticCurveTo(x + lean * h * 0.12, g - h * 0.62, hx, hy);
+        c.stroke();
+      }
+    },
+  });
   for (let j = 0; j < 4; j++) {
     const [lx, ly] = at(0.1 + j * 0.17);
-    leafAt(
-      c,
-      p,
-      lx,
-      ly,
-      j % 2 ? 1 : -1,
-      r * (1.12 - j * 0.15) * (0.85 + rand() * 0.3),
-      -0.1 + rand() * 0.3,
-    );
+    const length = r * (1.12 - j * 0.15) * (0.85 + rand() * 0.3);
+    const tilt = -0.1 + rand() * 0.3;
+    art.cuts.push({
+      index,
+      kind: "leaf",
+      x: lx,
+      y: ly,
+      radius: length * 1.15 + 2,
+      draw: (c) => leafAt(c, p, lx, ly, j % 2 ? 1 : -1, length, tilt),
+    });
   }
+  art.cuts.push({
+    index,
+    kind: "flower",
+    x: hx,
+    y: hy,
+    radius: r * 1.2 + 2,
+    draw: (c) => blossom(c, p, hx, hy, lean, open, rand, r),
+  });
+}
+
+function blossom(
+  c: Pen,
+  p: Palette,
+  hx: number,
+  hy: number,
+  lean: number,
+  open: number,
+  rand: () => number,
+  r: number,
+) {
   c.save();
   c.translate(hx, hy);
   c.rotate(lean * 1.15);
@@ -460,7 +514,7 @@ function poppy(
   c.restore();
 }
 function cactus(
-  c: Pen,
+  art: Engraving,
   p: Palette,
   x: number,
   g: number,
@@ -470,44 +524,67 @@ function cactus(
   arms: number,
 ) {
   const rand = rnd(seed);
+  const tilt = lean * 0.35;
   const pad = (px: number, py: number, len: number, ang: number, wid: number) => {
-    c.save();
-    c.translate(px, py);
-    c.rotate(ang);
-    const E = new Path2D();
-    E.ellipse(0, -len / 2, wid, len / 2, 0, 0, TAU);
-    c.globalAlpha = 1;
-    c.fillStyle = p.pad;
-    c.fill(E);
-    c.save();
-    c.clip(E);
-    for (let i = -7; i <= 7; i++) {
-      const e = i / 7;
-      c.strokeStyle = e > 0.1 ? p.bg : p.padLine;
-      c.globalAlpha = e > 0.1 ? 0.75 : 0.8;
-      c.lineWidth = e > 0.1 ? 1.5 : 0.9;
-      c.beginPath();
-      c.moveTo(e * wid * 0.25, 0);
-      c.quadraticCurveTo(e * wid * 2, -len * 0.5, e * wid * 0.25, -len);
-      c.stroke();
-    }
-    c.restore();
-    c.globalAlpha = 1;
-    c.strokeStyle = p.padLine;
-    c.lineWidth = 1.3;
-    c.stroke(E);
-    c.lineWidth = 0.9;
-    for (let i = 0; i < len / 7; i++) {
-      const t = (i + 0.6) / (len / 7 + 0.4),
-        s = ((i % 3) - 1) * wid * Math.sin(t * Math.PI) * 0.72;
-      for (let q = -1; q <= 1; q++)
-        seg(c, s, -len * t, s + q * 4.4, -len * t - 5 + Math.abs(q) * 2);
-    }
-    c.restore();
+    const index = art.tips.length;
+    const baseX = x + px * Math.cos(tilt) - py * Math.sin(tilt);
+    const baseY = g + px * Math.sin(tilt) + py * Math.cos(tilt);
+    const angle = ang + tilt;
+    art.tips.push({
+      x: baseX + Math.sin(angle) * len,
+      y: baseY - Math.cos(angle) * len,
+      r: wid * 0.92,
+    });
+    art.cuts.push({
+      index,
+      kind: "pad",
+      x: baseX,
+      y: baseY,
+      radius: len + wid + 6,
+      draw(c) {
+        c.save();
+        c.translate(baseX, baseY);
+        c.rotate(angle);
+        const E = new Path2D();
+        E.ellipse(0, -len / 2, wid, len / 2, 0, 0, TAU);
+        c.globalAlpha = 1;
+        c.fillStyle = p.pad;
+        c.fill(E);
+        c.save();
+        c.clip(E);
+        for (let i = -7; i <= 7; i++) {
+          const e = i / 7;
+          c.strokeStyle = e > 0.1 ? p.bg : p.padLine;
+          c.globalAlpha = e > 0.1 ? 0.75 : 0.8;
+          c.lineWidth = e > 0.1 ? 1.5 : 0.9;
+          c.beginPath();
+          c.moveTo(e * wid * 0.25, 0);
+          c.quadraticCurveTo(e * wid * 2, -len * 0.5, e * wid * 0.25, -len);
+          c.stroke();
+        }
+        c.restore();
+        c.globalAlpha = 1;
+        c.strokeStyle = p.padLine;
+        c.lineWidth = 1.3;
+        c.stroke(E);
+        c.lineWidth = 0.9;
+        for (let i = 0; i < len / 7; i++) {
+          const t = (i + 0.6) / (len / 7 + 0.4),
+            s = ((i % 3) - 1) * wid * Math.sin(t * Math.PI) * 0.72;
+          for (let q = -1; q <= 1; q++)
+            seg(c, s, -len * t, s + q * 4.4, -len * t - 5 + Math.abs(q) * 2);
+        }
+        c.restore();
+        if (index === arms + 1) {
+          c.save();
+          c.translate(x, g);
+          c.rotate(tilt);
+          bud(c, p, h);
+          c.restore();
+        }
+      },
+    });
   };
-  c.save();
-  c.translate(x, g);
-  c.rotate(lean * 0.35);
   const w = h * 0.135;
   pad(0, 3, h * 0.62, 0, w);
   for (let i = 0; i < arms; i++) {
@@ -521,6 +598,8 @@ function cactus(
     );
   }
   pad(0, -h * 0.52, h * 0.48, (rand() - 0.5) * 0.3, w * 0.86);
+}
+function bud(c: Pen, p: Palette, h: number) {
   c.globalAlpha = 1;
   for (let i = -1; i <= 1; i++) {
     c.fillStyle = p.petal2;
@@ -531,7 +610,6 @@ function cactus(
     c.fill();
     c.stroke();
   }
-  c.restore();
 }
 function jag(x0: number, y0: number, x1: number, y1: number, rand: () => number, rough: number) {
   let pts = [
@@ -872,8 +950,7 @@ export function drawStrip(
   c.restore();
 }
 
-function bush(
-  c: Pen,
+function engrave(
   p: Palette,
   w: number,
   h: number,
@@ -882,12 +959,13 @@ function bush(
   blooms: number,
   pw: number,
 ) {
+  const art: Engraving = { cuts: [], tips: [] };
   const gust = -0.1 - 0.17 * pw;
   if (!storm) {
-    cactus(c, p, w * 0.5, h - 4, Math.min(w * 0.96, (h - 5) * 0.91), gust * 0.35, seed, blooms);
-    return;
+    cactus(art, p, w * 0.5, h - 4, Math.min(w * 0.96, (h - 5) * 0.91), gust * 0.35, seed, blooms);
+    return art;
   }
-  const radius = Math.min(w / (blooms > 3 ? 4.55 : blooms > 1 ? 3.5 : 2.85), h * 0.24);
+  const radius = flowerRadius(w, h, blooms);
   const stem = h - 1.17 * radius - 5;
   const center = w * 0.5 + Math.min(w * 0.12, -gust * stem * 0.5);
   for (let i = blooms - 1; i >= 0; i--) {
@@ -898,7 +976,8 @@ function bush(
     const target = base + length * (gust * (0.55 + 0.12 * k) + s * k * 0.13);
     const lean = (Math.max(radius, Math.min(w - radius, target)) - base) / Math.max(1, length);
     poppy(
-      c,
+      art,
+      i,
       p,
       base,
       h - 4,
@@ -909,11 +988,189 @@ function bush(
       radius * (1 - 0.11 * k),
     );
   }
+  return art;
+}
+
+function unfold(t: number, start = 0, end = 1) {
+  return 1 - (1 - Math.min(1, Math.max(0, (t - start) / (end - start)))) ** 3;
+}
+
+// Pack the parts of just the changing specimen in one temporary sheet.
+// Keep a transparent gutter between cuts for bilinear sampling.
+function sheet(art: Engraving, width: number, height: number, dpr: number) {
+  const maxWidth = Math.ceil(width * dpr) * 3;
+  let left = 0,
+    top = 0,
+    bottom = 0;
+  const tiles = art.cuts.map(({ index, kind, x, y, radius, draw }) => {
+    const x0 = Math.max(0, Math.floor(x - radius));
+    const y0 = kind === "stem" ? 0 : Math.max(0, Math.floor(y - radius));
+    const w = Math.ceil((Math.min(width, x + radius) - x0) * dpr);
+    const h = Math.ceil((Math.min(height, y + radius) - y0) * dpr);
+    if (left + w > maxWidth) {
+      left = 0;
+      top = bottom;
+    }
+    const tile = { index, kind, x, y, draw, x0, y0, left, top, w, h };
+    left += w + 2;
+    bottom = Math.max(bottom, top + h + 2);
+    return tile;
+  });
+  const image = layer(maxWidth, bottom, 1, (c) => {
+    for (const tile of tiles) {
+      c.save();
+      c.beginPath();
+      c.rect(tile.left, tile.top, tile.w, tile.h);
+      c.clip();
+      c.translate(tile.left, tile.top);
+      c.scale(dpr, dpr);
+      c.translate(-tile.x0, -tile.y0);
+      tile.draw(c);
+      c.restore();
+    }
+  });
+  return (c: Pen, bed?: MovingBed) => {
+    // When the bed widens for an extra stem, keep the old heads round.
+    // Compensate for the bed transform and keep each stem attached.
+    const opening = bed?.opening;
+    const r = art.tips[0].r;
+    const rx = bed?.radius ? (bed.radius * width) / bed.box.w : r;
+    const ry = bed?.radius ? (bed.radius * height) / bed.box.h : r;
+    const stem = height - 1.17 * r - 5;
+    const stretch = bed?.radius ? (height - 1.17 * ry - 5) / stem : 1;
+    const ground = height - 4;
+    for (const { index, kind, x, y, x0, y0, left, top, w, h } of tiles) {
+      const t = bed?.growth?.[index] ?? 1;
+      if (t <= 0 || w <= 0 || h <= 0) continue;
+      function stamp(sx: number, sy: number) {
+        if (sx <= 0 || sy <= 0) return;
+        c.drawImage(
+          image,
+          left,
+          top,
+          w,
+          h,
+          x + (x0 - x) * sx,
+          ground + (y - ground) * stretch + (y0 - y) * sy,
+          (w * sx) / dpr,
+          (h * sy) / dpr,
+        );
+      }
+      switch (kind) {
+        case "stem": {
+          const rise = unfold(t, 0, 0.46);
+          stamp(Math.sqrt(rise), rise * stretch);
+          break;
+        }
+        case "leaf": {
+          const start = 0.28 + 0.2 * (1 - y / height);
+          const size = unfold(t, start, start + 0.29);
+          stamp((size * rx) / r, (size * ry) / r);
+          break;
+        }
+        case "flower": {
+          const size = unfold(t, 0.58);
+          stamp((size * size * rx) / r, (size * ry) / r);
+          if (opening && index === 0) {
+            const spread = unfold(opening, 0.08) + 0.12 * Math.sin(Math.PI * opening);
+            stamp((spread * spread * rx) / r, (spread * ry) / r);
+          }
+          break;
+        }
+        case "pad": {
+          const size = opening && index > 0 ? t * (1 + 0.1 * Math.sin(Math.PI * opening)) : t;
+          stamp(Math.sqrt(size), size);
+          break;
+        }
+      }
+    }
+  };
+}
+
+function plantSprite(bed: MovingBed, p: Palette, dpr: number) {
+  const { w, h } = bed.target ?? bed.box;
+  const { plant, blooms } = bed;
+  const art = engrave(p, w, h, plant.shape.seed, plant.side === "storm", blooms, 0.8);
+  const parts = bed.growth && sheet(art, w, h, dpr);
+  const image = layer(w, h, dpr, (pen) => {
+    if (parts) parts(pen);
+    else for (const cut of art.cuts) cut.draw(pen);
+  });
+  return { image, parts, tips: art.tips, w, h };
+}
+
+function loosePetal(p: Palette) {
+  return layer(20, 32, 2, (c) => {
+    const shape = new Path2D("M10 31 C5 24 -4 5 5 2 Q8 0 10 3 Q15 -1 18 5 Q20 13 10 31Z");
+    c.fillStyle = p.petal2;
+    c.fill(shape);
+    c.strokeStyle = p.vein;
+    c.lineWidth = 1.4;
+    c.stroke(shape);
+    c.clip(shape);
+    for (let i = -4; i <= 4; i++) {
+      c.strokeStyle = i % 3 ? p.petal : p.glint;
+      c.beginPath();
+      c.moveTo(10, 30);
+      c.quadraticCurveTo(10 + i * 2.8, 14, 10 + i * 2, 4);
+      c.stroke();
+    }
+  });
+}
+
+function scatter(
+  c: Pen,
+  stage: Stage,
+  tips: Tip[],
+  seed: number,
+  petal: HTMLCanvasElement,
+  progress: number,
+) {
+  const { ground, width, plot, avoid } = stage;
+  const rand = rnd(seed);
+  c.save();
+  // Stay below the trace and above the labels. The HTML sits above this
+  // canvas, but also leave the transparent parts of the readings clear.
+  c.beginPath();
+  const sky = plot.y + plot.h;
+  c.rect(0, sky, width, ground - sky);
+  for (const b of avoid) c.rect(b.x, b.y, b.w, b.h);
+  c.clip("evenodd");
+  for (let i = 0; i < 40; i++) {
+    const tip = tips[i % tips.length];
+    const delay = rand() * 0.29;
+    const t = Math.min(1, (progress - delay) / (0.53 + rand() * 0.18));
+    const phase = TAU * rand();
+    const length = Math.min(26, Math.max(9, tip.r * 0.64)) * (0.65 + rand() * 0.55);
+    const x0 = tip.x + Math.cos(phase) * tip.r * 0.65;
+    const y0 = tip.y + Math.sin(phase) * tip.r * 0.57;
+    const land = Math.max(
+      10,
+      Math.min(width - 10, x0 + (rand() - 0.81) * Math.min(460, width * 0.6)),
+    );
+    const lift = Math.min(90, (ground - y0) * 0.48) * (0.3 + rand());
+    const floor = ground - length * (0.14 + 0.27 * rand());
+    const spin = (rand() - 0.5) * 10;
+    if (t <= 0) continue;
+    const wave = Math.sin(Math.PI * t);
+    const x = x0 + (land - x0) * t + wave * Math.sin(phase + 10 * t) * 24;
+    const y = y0 + (floor - y0) * t ** 1.65 - wave * lift;
+    const angle = Math.PI / 2 + 0.2 * Math.sin(phase) + (1 - t) * (spin + Math.sin(phase + 12 * t));
+    const breadth = length * (0.24 + 0.38 * Math.abs(Math.cos(phase + 9 * t)));
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.drawImage(petal, -breadth / 2, -length / 2, breadth, length);
+    c.restore();
+  }
+  c.restore();
 }
 
 export interface Frame {
   stage: Stage;
-  beds: Bed[];
+  beds: MovingBed[];
+  petals?: number;
+  flowers?: number;
   tape?: Observation;
   flash: boolean;
   bolt: boolean;
@@ -925,8 +1182,11 @@ export function renderer(c: Pen) {
   let key = "";
   let background: HTMLCanvasElement;
   let shower: ReturnType<typeof rainField>;
-  const sprites = new Map<string, HTMLCanvasElement>();
-  return ({ stage, beds, tape, flash, bolt, proof, reduced }: Frame) => {
+  const sprites = new Map<string, ReturnType<typeof plantSprite>>();
+  let petal: HTMLCanvasElement | undefined;
+  let bloom: HTMLCanvasElement | undefined;
+  let lightning: { key: string; image: HTMLCanvasElement } | undefined;
+  return ({ stage, beds, tape, flash, bolt, proof, reduced, petals = 0, flowers = 0 }: Frame) => {
     const { width: w, height: h, ground: g, plot } = stage;
     if (!w || !h) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -976,7 +1236,7 @@ export function renderer(c: Pen) {
           width = height * (side ? 0.95 : 0.85);
         c.save();
         c.translate(w * (narrow ? (x - 0.56) * 2.12 : x) - width / 2, g - height);
-        bush(c, p, width, height, seed, side, blooms, pw);
+        for (const cut of engrave(p, width, height, seed, side, blooms, pw).cuts) cut.draw(c);
         c.restore();
       }
       shower(c, p, 1, 1234);
@@ -996,32 +1256,66 @@ export function renderer(c: Pen) {
 
     const tick = Number(tape.market.meter.samples % 100000n);
     const used = new Set<string>();
-    for (const { plant, box, blooms } of beds) {
+    let scattering: { tips: Tip[]; seed: number } | undefined;
+    for (const bed of beds) {
+      const { plant, box, blooms, growth } = bed;
       const { x, y, w: width, h: height } = box;
       if (height < 10) continue;
       // Weather and small layout changes only move the cached artwork.
       const id = [plant.id, blooms, dpr, p.bg].join();
       used.add(id);
       let sprite = sprites.get(id);
+      const target = bed.target ?? box;
       if (
         !sprite ||
-        Math.abs(sprite.width - width * dpr) > width * dpr * 0.2 ||
-        Math.abs(sprite.height - height * dpr) > height * dpr * 0.2
+        (growth && !sprite.parts) ||
+        Math.abs(sprite.w - target.w) > target.w * 0.2 ||
+        Math.abs(sprite.h - target.h) > target.h * 0.2
       ) {
-        sprite = layer(width, height, dpr, (pen) =>
-          bush(pen, p, width, height, plant.shape.seed, plant.side === "storm", blooms, 0.8),
-        );
+        sprite = plantSprite(bed, p, dpr);
         sprites.set(id, sprite);
       }
       const sway = reduced ? 0 : strength * Math.sin(tick * 0.27 + plant.shape.seed) * 0.018;
       const shift = (0.8 - strength) * 0.08 + sway;
       const dx = height * shift * (plant.side === "storm" ? 1 : 0.25);
       // Anchor the roots and keep the sheared image inside its bed.
-      c.setTransform(dpr, 0, (-dx * dpr) / height, dpr, (x + Math.max(0, dx)) * dpr, y * dpr);
-      c.drawImage(sprite, 0, 0, width - Math.abs(dx), height);
+      const sx = (width - Math.abs(dx)) / sprite.w;
+      const sy = height / sprite.h;
+      const base = x + Math.max(0, dx);
+      c.setTransform(dpr * sx, 0, (-dpr * dx) / sprite.h, dpr * sy, base * dpr, y * dpr);
+      if (growth && sprite.parts) sprite.parts(c, bed);
+      else {
+        sprite.parts = undefined;
+        c.drawImage(sprite.image, 0, 0, sprite.w, sprite.h);
+      }
+      if (!plant.own) continue;
+      if (flowers && plant.side === "calm") {
+        bloom ??= layer(40, 40, 2, (pen) => blossom(pen, p, 20, 20, 0, 1, rnd(21), 17));
+        for (const [i, tip] of sprite.tips.entries()) {
+          const size = unfold(flowers, i * 0.075, 0.6 + i * 0.075);
+          const r = Math.max(5, tip.r) * size;
+          c.drawImage(bloom, tip.x - r * size, tip.y - r, 2 * r * size, 2 * r);
+        }
+      }
+      if (petals && plant.side === "storm") {
+        scattering = {
+          seed: plant.shape.seed,
+          // A petal leaves the crown once. Sway on later ticks must not
+          // drag fallen petals along the ground.
+          tips: sprite.tips.map((tip) => ({
+            x: x + (tip.x * width) / sprite.w,
+            y: y + tip.y * sy,
+            r: (tip.r * width) / sprite.w,
+          })),
+        };
+      }
     }
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const id of sprites.keys()) if (!used.has(id)) sprites.delete(id);
+    if (scattering) {
+      petal ??= loosePetal(p);
+      scatter(c, stage, scattering.tips, scattering.seed, petal, petals);
+    }
     // The ref can advance before the next layout. The trace and tip always
     // have the last word if a new tick lands in the empty sky.
     c.save();
@@ -1032,12 +1326,19 @@ export function renderer(c: Pen) {
     if (bolt && bell && !reduced) {
       const x = plot.x + bell.x,
         y = plot.y + bell.y;
-      strike(c, p, x, y, w * 0.66, g + 2, 4211, g * 0.9);
+      const boltKey = [x, y, w, h, dpr, p.bg].join();
+      if (lightning?.key !== boltKey) {
+        lightning = {
+          key: boltKey,
+          image: layer(w, h, dpr, (pen) => strike(pen, p, x, y, w * 0.66, g + 2, 4211, g * 0.9)),
+        };
+      }
+      c.drawImage(lightning.image, 0, 0, w, h);
       c.globalAlpha = 1;
       c.fillStyle = p.petal2;
       c.beginPath();
       c.arc(x, y, 7, 0, TAU);
       c.fill();
-    }
+    } else lightning = undefined;
   };
 }

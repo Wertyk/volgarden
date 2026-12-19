@@ -698,3 +698,241 @@ it("M3-24 shares one frame loop and paints only visible canvases", async () => {
   view.unmount();
   expect(frames.size).toBe(0);
 });
+
+it.each([
+  ["storm-win", "storm", false],
+  ["calm-win", "calm", false],
+  ["both-win", "both", false],
+  ["loss", "", false],
+  ["storm-win", "storm", true],
+  ["calm-win", "calm", true],
+] as const)(
+  "paints %s after the flash through harvest (effect %s, reduced %s)",
+  async (mode, effect, reduced) => {
+    const { fakeSession } = await import("./fake");
+    const composition = await import("./composition");
+    const session = fakeSession(mode);
+    vi.spyOn(composition, "compose").mockResolvedValue(session);
+    vi.useFakeTimers();
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const paint = spyOnGarden(reduced);
+    const { sources } = paint;
+    try {
+      show(mode);
+      const canvas = document.querySelector("canvas");
+      if (!canvas) throw Error("Missing garden");
+      await advance(500);
+      await advance(500);
+      expect(canvas.dataset.animating).toBe("false");
+      expect(canvas.dataset.win).toBe("");
+      await advance(3750);
+      if (!reduced) {
+        expect(document.querySelector(".paper")).toBeTruthy();
+        await advance(270);
+        expect(canvas.dataset.win).toBe("");
+        await advance(20);
+      }
+      await advance(100);
+      expect(canvas.dataset.win).toBe(effect);
+      expect(canvas.dataset.animating).toBe(String(!reduced && !!effect));
+      expect(document.querySelector(".result b")?.textContent).toContain(effect ? "+" : "−");
+      await advance(3600);
+      await advance(1200);
+      expect(document.querySelector(".result b")?.textContent).toContain("Your season");
+      expect(document.querySelector(".plant.own")).toBeTruthy();
+      expect(canvas.dataset.animating).toBe("false");
+      expect(canvas.dataset.win).toBe(effect);
+      paint.reset();
+      await advance(250);
+      await advance(50);
+      const last = sources.findLastIndex((source) => source.width === 1440);
+      expect(last).toBeGreaterThanOrEqual(0);
+      const frame = sources.slice(last + 1);
+      expect(frame.filter((s) => s.width === 40 && s.height === 64)).toHaveLength(
+        effect === "storm" || effect === "both" ? 40 : 0,
+      );
+      expect(frame.filter((s) => s.width === 80 && s.height === 80)).toHaveLength(
+        effect === "calm" || effect === "both" ? 6 : 0,
+      );
+      expect(paint.strokes()).toBe(0);
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: /It will settle/ })),
+      );
+      await advance(500);
+      await advance(100);
+      expect(canvas.dataset.win).toBe("");
+      expect(document.querySelector(".phase")?.textContent).toBe("Trading open");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+function spyOnGarden(reduced: boolean) {
+  const sources: HTMLCanvasElement[] = [];
+  let vectors = 0;
+  vi.stubGlobal("matchMedia", () => ({
+    matches: reduced,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "Path2D",
+    class {
+      ellipse() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.classList.contains("scene")
+      ? new DOMRect(0, 0, 1440, 520)
+      : new DOMRect(0, 0, 400, 180);
+  });
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    return new Proxy(
+      {
+        canvas: this,
+        drawImage: (source: HTMLCanvasElement) => {
+          if (!this.isConnected) return;
+          sources.push(source);
+        },
+        stroke: () => {
+          if (!this.isConnected) vectors++;
+        },
+      },
+      { get: (target, key) => Reflect.get(target, key) ?? (() => {}) },
+    ) as unknown as CanvasRenderingContext2D;
+  });
+  return {
+    sources,
+    strokes: () => vectors,
+    reset: () => {
+      vectors = 0;
+      sources.length = 0;
+    },
+  };
+}
+
+it("reuses cut artwork through a five-flower buy, accepts a second order and snaps on resize", async () => {
+  const { fakeSession } = await import("./fake");
+  const composition = await import("./composition");
+  const session = fakeSession("storm");
+  vi.spyOn(composition, "compose").mockResolvedValue(session);
+  vi.useFakeTimers();
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const paint = spyOnGarden(false);
+  try {
+    show("storm");
+    const canvas = document.querySelector("canvas");
+    if (!canvas) throw Error("Missing garden");
+    await advance(500);
+    fireEvent.click(screen.getByRole("button", { name: /^Play/ }));
+    await advance(500);
+    await advance(100);
+    expect(canvas.dataset.animating).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Max$/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /It will shake/ })));
+    await advance(70);
+    expect(canvas.dataset.animating).toBe("true");
+    expect(document.querySelector(".plant[style*=translateX]")).toBeTruthy();
+    paint.reset();
+    await advance(650);
+    expect(paint.strokes()).toBe(0);
+    const last = paint.sources.findLastIndex((source) => source.width === 1440);
+    const parts = paint.sources.slice(last + 1);
+    // Five stems, twenty leaves and five unfolding heads from one sheet.
+    expect(parts.filter((source) => source === parts.at(-1))).toHaveLength(30);
+    expect(document.querySelector(".plant[style*=translateX]")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Sell/ })));
+    await advance(50);
+    expect(document.querySelector(".plant.own")).toBeNull();
+    expect(canvas.dataset.animating).toBe("true");
+    fireEvent(window, new Event("resize"));
+    await advance(50);
+    expect(canvas.dataset.animating).toBe("false");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("rebaselines other players on reconnect, tab return and a gap in successful scans", async () => {
+  const { fakeSession, sample } = await import("./fake");
+  const composition = await import("./composition");
+  const session = fakeSession("live");
+  let shares = 1n,
+    fail = false,
+    slot = 0n;
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  session.positions = async () => {
+    if (fail) throw Error("scan delayed");
+    return [{ ...emptyPlayer("other"), seasonId: 1n, storm: shares * SHARE }];
+  };
+  let reconnect = () => {};
+  session.feed.subscribe = (push, status) => {
+    status("online");
+    const tick = () => push({ slot: ++slot, market: sample(300 + Number(slot)) });
+    tick();
+    reconnect = () => {
+      status("reconnecting");
+      status("online");
+      tick();
+    };
+    const interval = setInterval(tick, 100);
+    return () => clearInterval(interval);
+  };
+  vi.spyOn(composition, "compose").mockResolvedValue(session);
+  vi.useFakeTimers();
+  spyOnGarden(false);
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    show("live");
+    const canvas = document.querySelector("canvas");
+    if (!canvas) throw Error("Missing garden");
+    async function scan(ms: number, animated: boolean) {
+      shares++;
+      await advance(ms - 100);
+      await advance(100);
+      expect(canvas?.dataset.animating).toBe(String(animated));
+    }
+    await scan(750, false);
+    await scan(1500, true);
+    reconnect();
+    await scan(1500, false);
+    await scan(1500, true);
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    await scan(1500, false);
+    fail = true;
+    await scan(3000, false);
+    fail = false;
+    await scan(1500, false);
+    await scan(1500, true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

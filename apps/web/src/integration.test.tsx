@@ -11,6 +11,7 @@ import { fakeSession, sample } from "./fake";
 import { App } from "./main";
 import { card, emptyPlayer, format, names, plate } from "./model";
 import type { Session } from "./session";
+import * as trading from "./trading";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -693,6 +694,10 @@ it.each(["InsufficientEscrow", "InvalidPositionCount"])(
     });
     await advance(0);
     expect(screen.getByText("1,005.00 DEW")).toBeTruthy();
+    expect(screen.getByText(/Your season/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /you · Storm · 5.00/ })).toBeTruthy();
+    await publish({ ...sample(10), seasonId: 2n });
+    expect(screen.queryByRole("button", { name: /you · Storm/ })).toBeNull();
     expect(screen.queryByText("Updating your balance…")).toBeNull();
     expect(document.querySelectorAll(".order:enabled")).toHaveLength(2);
   },
@@ -1032,4 +1037,59 @@ it("M3-06 allows cancellation during a scheduled pre-exit retry", async () => {
   await advance(5000);
   expect((await journal.load())?.cancelled).toBe(true);
   expect(exit).not.toHaveBeenCalled();
+});
+
+it("shows a confirmed purchase while both the player read and the position scan are pending", async () => {
+  const { session, store, owner, show } = await setup();
+  const initial = await store.tradeState(owner);
+  const pending = Promise.withResolvers<typeof initial>();
+  vi.spyOn(session, "positions").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(store, "tradeState").mockResolvedValueOnce(initial).mockReturnValue(pending.promise);
+  await show();
+  await click(/It will shake/);
+  await advance(0);
+  expect(screen.getByRole("button", { name: /you · Storm/ })).toBeTruthy();
+  expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+});
+
+async function setupSale() {
+  const { actions, session, store, owner, show } = await setup();
+  await actions.buy(owner, "storm", 10n * SHARE, 0n);
+  await actions.buy(owner, "calm", 10n * SHARE, 0n);
+  const initial = await store.tradeState(owner);
+  vi.spyOn(session, "positions").mockReturnValue(new Promise(() => {}));
+  await show();
+  expect(screen.getByRole("button", { name: /you · Storm/ })).toBeTruthy();
+
+  const pending = vi.fn(() => new Promise<typeof initial>(() => {}));
+  vi.spyOn(store, "tradeState").mockResolvedValueOnce(initial).mockImplementation(pending);
+  return { ...initial, pending };
+}
+
+it("shows the shares left after a confirmed partial sale while the player read is pending", async () => {
+  // The Sell button always submits the whole side. Use its account for a partial order.
+  const ticket = vi.spyOn(trading, "Trade");
+  const { market, player, pending } = await setupSale();
+  const account = ticket.mock.lastCall?.[0].account;
+  const amount = 5n * SHARE;
+  const quote = quoteSell(market, player, market.lastAt, "storm", amount);
+  if (!account || !quote.ok) throw Error();
+  await act(async () => {
+    void account.trade({ kind: "sell", side: "storm", amount }, market.seasonId, quote.out);
+  });
+  await advance(0);
+  expect(pending).toHaveBeenCalledOnce();
+  await click(/you · Storm/);
+  expect(screen.getByRole("complementary").textContent).toContain(
+    `${format(player.storm - amount)}\u00a0shares`,
+  );
+});
+
+it("removes only the sold plant after a confirmed full sale while the player read is pending", async () => {
+  const { pending } = await setupSale();
+  await click(/Sell · .* Storm shares/);
+  await advance(0);
+  expect(pending).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: /you · Storm/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /you · Calm/ })).toBeTruthy();
 });

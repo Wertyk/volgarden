@@ -12,6 +12,10 @@ export interface Bed {
   label: Box;
   blooms: number;
 }
+export function flowerRadius(w: number, h: number, blooms: number) {
+  return Math.min(w / (blooms > 3 ? 4.55 : blooms > 1 ? 3.5 : 2.85), h * 0.24);
+}
+
 export interface Stage {
   width: number;
   height: number;

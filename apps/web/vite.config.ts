@@ -3,9 +3,19 @@ import { join } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { defineConfig } from "vite";
 
+const site = process.env.SITE_URL ?? "https://volgarden.fly.dev";
+if (!/^https:\/\/[a-z\d.\-:[\]]+\/?$/i.test(site) || !URL.canParse(site)) {
+  throw new Error("SITE_URL must be an HTTPS origin without a path");
+}
+const origin = new URL(site).origin;
+
 export default defineConfig({
   build: { license: { fileName: "runtime-licenses.txt" } },
   plugins: [
+    {
+      name: "link-preview",
+      transformIndexHtml: (html) => html.replaceAll("__SITE_ORIGIN__", origin),
+    },
     {
       name: "precompress",
       apply: "build",

@@ -81,6 +81,8 @@ node apps/server/dist/server.mjs        # with the settings in the environment
 
 `spending.sqlite` is created in the working directory. It holds quotas and unfinished sponsor payments, so keep it between restarts and run one server per market. On Fly.io that means one Machine: deploy with `--ha=false` and set the keys with `fly secrets set`. The Machine stops when nobody has the site open. A season left unfinished is settled when the next visitor wakes the Machine, as void if its deadline has passed.
 
+The web build uses `SITE_URL` for the canonical link and preview image. It defaults to `https://volgarden.fly.dev` and accepts an HTTPS origin without a path, credentials, query or fragment. For a custom domain, run `fly deploy --ha=false --build-arg SITE_URL=https://garden.example`. For a local build, run `SITE_URL=https://garden.example pnpm --filter @volgarden/web build`. Rebuild the image when the public origin changes.
+
 ## Market operator
 
 The orchestrator runs `pnpm market <command>` with `KEYS_DIR` pointing outside the repository. The CLI uses `keeper.json` in Solana CLI format as the market admin and fee payer. The default network is Solana devnet with the MagicBlock EU rollup and SOL/USD feed. Override endpoints with `BASE_RPC`, `BASE_WS`, `ER_RPC` and `ER_WS`. Keep `PROGRAM` and `FEED` consistent across commands. Changing the admin or feed selects a different market.

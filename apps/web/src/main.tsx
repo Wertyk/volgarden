@@ -50,6 +50,7 @@ function MarketScreen({ retry }: { retry: () => void }) {
     now,
     refresh,
     players,
+    epoch,
     scanFailed,
     age,
     frozen,
@@ -67,7 +68,8 @@ function MarketScreen({ retry }: { retry: () => void }) {
   const account = frozen && held ? held : live;
   const { muted, toggle } = useSound(observation, frozen);
   useBell(session, account.device, frozen ? undefined : m);
-  const strike = useStrike(frozen || session?.mode === "recorded" ? undefined : m);
+  const [witnessed, setWitnessed] = useState<bigint>();
+  const strike = useStrike(frozen || session?.mode === "recorded" ? undefined : m, setWitnessed);
   const vm = m && plate(m, now);
   const [remaining, setRemaining] = useState<readonly Hint[]>(() =>
     hints.filter((h) => !preference(h)),
@@ -108,8 +110,14 @@ function MarketScreen({ retry }: { retry: () => void }) {
   const disabled = !m || recorded || frozen;
   useTabTitle(disabled || !vm ? status : vm.tabTitle);
   const me = account.player;
-  const garden =
-    me && me.seasonId === m?.seasonId ? [me, ...players.filter((p) => p.owner !== owner)] : players;
+  const withPlayer = (p: typeof me) =>
+    p && p.seasonId === m?.seasonId
+      ? [p, ...players.filter((row) => row.owner !== owner)]
+      : players;
+  const receipt = account.receipt;
+  const garden = withPlayer(
+    receipt && receipt.before === me && m?.phase === "live" ? receipt.plant : me,
+  );
   const last = account.last;
   const drawer = useDrawer(account.pending);
   const first = !recorded && !account.ready && !account.pending;
@@ -134,7 +142,7 @@ function MarketScreen({ retry }: { retry: () => void }) {
     ) : null;
   const result =
     m && vm?.result ? (
-      <Result flashing={strike?.flash} m={m} players={garden} owner={owner} />
+      <Result flashing={strike?.flash} m={m} players={withPlayer(me)} owner={owner} />
     ) : null;
   return (
     <div className={strike?.flash ? "market paper" : "market"} data-bolt={!!strike}>
@@ -142,6 +150,10 @@ function MarketScreen({ retry }: { retry: () => void }) {
         <Scene
           {...{ mode, m, session, tape, scanFailed, owner }}
           players={garden}
+          epoch={epoch}
+          confirmed={receipt?.seasonId === m?.seasonId ? receipt : undefined}
+          celebrate={witnessed !== undefined && witnessed === m?.seasonId && !strike?.flash}
+          frozen={frozen}
           flash={strike?.flash}
           bolt={!!strike}
         >

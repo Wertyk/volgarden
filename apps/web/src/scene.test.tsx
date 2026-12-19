@@ -133,8 +133,10 @@ it.each([true, false])("witnesses one callback per season, reduced motion %s", a
   const result = (await fakeSession("result").feed.snapshot()).market;
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
-  const view = renderHook((market) => useStrike(market), { initialProps: result });
+  const witness = vi.fn();
+  const view = renderHook((market) => useStrike(market, witness), { initialProps: result });
   expect(view.result.current).toBeNull();
+  expect(witness).not.toHaveBeenCalled();
   view.rerender({ ...m, seasonId: 2n });
   const next = { ...result, seasonId: 2n, results: [{ ...result.results[0], seasonId: 2n }] };
   view.rerender(next);
@@ -146,6 +148,7 @@ it.each([true, false])("witnesses one callback per season, reduced motion %s", a
   view.rerender({ ...m, seasonId: 2n });
   view.rerender(next);
   expect(view.result.current).toBeNull();
+  expect(witness).toHaveBeenCalledExactlyOnceWith(2n);
 });
 it.each(["guide", "leaderboard", "cash"])("opens #%s and restores keyboard focus", async (id) => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -204,9 +207,13 @@ it("does not animate a hidden settlement or forget a season on a short disconnec
   const live = sample(1199);
   const settled = (await fakeSession("result").feed.snapshot()).market;
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  const view = renderHook((market?: typeof live) => useStrike(market), { initialProps: live });
+  const witness = vi.fn();
+  const view = renderHook((market?: typeof live) => useStrike(market, witness), {
+    initialProps: live,
+  });
   view.rerender(settled);
   expect(view.result.current).toBeNull();
+  expect(witness).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
   view.rerender({ ...live, seasonId: 2n });
   view.rerender(undefined);

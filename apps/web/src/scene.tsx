@@ -1,6 +1,7 @@
-import type { MarketView, PlayerView } from "@volgarden/domain";
+import { hasPosition, type MarketView, type PlayerView, SEASON_SECONDS } from "@volgarden/domain";
 import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { renderer } from "./drawing";
+import { type GardenView, gardenMotion, win } from "./garden";
 import { type Bed, type Box, labelSize, layout, ownerCard, type Stage } from "./geometry";
 import { format, names, type Observation, plants, shortAddress } from "./model";
 import type { Session } from "./session";
@@ -12,35 +13,54 @@ type Tape = RefObject<Observation | undefined>;
 
 function Canvas({
   stage,
-  beds,
+  garden,
   tape,
+  frozen,
   flash,
   bolt,
   proof,
 }: {
   stage: Stage;
-  beds: Bed[];
+  garden: GardenView;
   tape?: Tape;
+  frozen: boolean;
   flash: boolean;
   bolt: boolean;
   proof: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const invalidate = useRef<(changed: boolean) => void>(() => {});
-  const current = useRef({ stage, beds, flash, bolt, proof });
+  const invalidate = useRef<(snap: boolean) => void>(() => {});
+  const dirty = useRef(true);
+  const current = useRef({ stage, garden, flash, bolt, proof, frozen });
   useLayoutEffect(() => {
     const old = current.current;
-    const changed =
+    current.current = { stage, garden, flash, bolt, proof, frozen };
+    const snap =
+      frozen ||
+      old.frozen ||
+      old.stage.width !== stage.width ||
+      old.garden.first !== garden.first ||
+      old.garden.owner !== garden.owner;
+    if (
+      snap ||
       old.stage !== stage ||
       old.flash !== flash ||
       old.bolt !== bolt ||
-      old.beds.length !== beds.length ||
-      beds.some(
-        ({ plant }, i) =>
-          plant.id !== old.beds[i].plant.id || plant.shares !== old.beds[i].plant.shares,
-      );
-    current.current = { stage, beds, flash, bolt, proof };
-    invalidate.current(changed);
+      old.garden.win !== garden.win ||
+      old.garden.beds.length !== garden.beds.length ||
+      garden.beds.some(({ plant, box }, i) => {
+        const prior = old.garden.beds[i];
+        return (
+          prior.plant.id !== plant.id ||
+          prior.plant.shares !== plant.shares ||
+          prior.box.x !== box.x ||
+          prior.box.h !== box.h ||
+          prior.box.w !== box.w
+        );
+      })
+    )
+      dirty.current = true;
+    invalidate.current(snap);
   });
   useLayoutEffect(() => {
     const canvas = ref.current;
@@ -53,14 +73,39 @@ function Canvas({
     let last: Observation | undefined;
     let previous = -Infinity;
     let frame: number | undefined;
-    let dirty = true;
+    const transitions = gardenMotion();
+    let animating = false;
+    let shifted = false;
+    function align(beds: Bed[]) {
+      const targets = current.current.garden.beds;
+      const buttons = canvas?.parentElement?.querySelectorAll<HTMLButtonElement>(".plant");
+      if (!buttons) return;
+      shifted = false;
+      for (const [i, button] of buttons.entries()) {
+        const a = beds[i]?.label,
+          b = targets[i]?.label;
+        if (!a || !b) continue;
+        const offset = a.x - b.x + (a.w - b.w) / 2;
+        if (offset) {
+          button.style.transform = `translateX(${offset}px)`;
+          shifted = true;
+        } else if (button.style.transform) button.style.transform = "";
+      }
+    }
     const active = () => visible && !document.hidden;
     const paint = () => {
       const view = tape?.current;
-      if (!dirty && last === view) return;
+      if (!dirty.current && !animating && last === view) return;
       last = view;
-      dirty = false;
-      draw({ ...current.current, tape: view, reduced: motion.matches });
+      dirty.current = false;
+      const state = transitions.frame(performance.now());
+      const effect = current.current.garden.win ?? "";
+      if (canvas.dataset.win !== effect) canvas.dataset.win = effect;
+      if (canvas.dataset.animating !== String(state.active))
+        canvas.dataset.animating = String(state.active);
+      if (shifted || state.beds.some((b) => b.target)) align(state.beds);
+      animating = state.active;
+      draw({ ...current.current, ...state, tape: view, reduced: motion.matches });
     };
     const tick = (time: number) => {
       frame = undefined;
@@ -74,13 +119,16 @@ function Canvas({
     function sync() {
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
-      dirty = true;
+      dirty.current = true;
+      transitions.update(current.current.garden, performance.now(), true);
       if (!active()) return;
       if (motion.matches || proof) paint();
       else frame = requestAnimationFrame(tick);
     }
-    invalidate.current = (changed) => {
-      dirty ||= changed;
+    invalidate.current = (snap) => {
+      const now = performance.now();
+      transitions.update(current.current.garden, now, snap || !active() || motion.matches);
+      if (dirty.current && active() && !motion.matches) align(transitions.frame(now).beds);
       if (active() && (motion.matches || proof)) paint();
     };
     const observer = new IntersectionObserver(([entry]) => {
@@ -89,15 +137,42 @@ function Canvas({
     });
     observer.observe(canvas);
     document.addEventListener("visibilitychange", sync);
+    window.addEventListener("resize", sync);
     motion.addEventListener("change", sync);
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       observer.disconnect();
       motion.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("resize", sync);
     };
   }, [tape, proof]);
   return <canvas ref={ref} />;
+}
+
+// Settlement closes trading. Keep the last open positions even when a
+// harvest reaches the player account ahead of the market subscription.
+// Late reads on a page opened at settlement can still fill missing entries.
+function useGardenPlayers(m: MarketView | undefined, players: PlayerView[]) {
+  const [retained, setRetained] = useState<PlayerView[]>([]);
+  const season = m?.seasonId;
+  const settled = m?.phase === "idle";
+  const closed =
+    settled || m?.phase === "drawing" || (m && m.lastAt >= m.openedAt + SEASON_SECONDS);
+  useLayoutEffect(() => {
+    const rows = new Map<string, PlayerView>();
+    if (closed) {
+      for (const row of retained) if (row.seasonId === season) rows.set(row.owner, row);
+    }
+    for (const row of players) {
+      if (row.seasonId !== season || !hasPosition(row)) continue;
+      if (!settled || !rows.has(row.owner)) rows.set(row.owner, row);
+    }
+    const next = [...rows.values()];
+    if (next.length !== retained.length || next.some((row, i) => row !== retained[i]))
+      setRetained(next);
+  }, [players, season, closed, settled, retained]);
+  return settled ? retained : players;
 }
 
 export function Scene({
@@ -105,6 +180,10 @@ export function Scene({
   session,
   players = [],
   owner,
+  epoch,
+  confirmed,
+  celebrate,
+  frozen = false,
   tape,
   children,
   flash = false,
@@ -116,6 +195,10 @@ export function Scene({
   m?: MarketView;
   session?: Session;
   players?: PlayerView[];
+  epoch?: number;
+  confirmed?: object;
+  celebrate?: boolean;
+  frozen?: boolean;
   owner?: string;
   tape?: Tape;
   children?: ReactNode;
@@ -133,7 +216,15 @@ export function Scene({
     plot: empty,
     avoid: [],
   });
-  const specimens = m ? plants(m, players, owner) : [];
+  const rows = useGardenPlayers(m, players);
+  const specimens = m ? plants(m, rows, owner) : [];
+  const result = m?.results.find((r) => r.seasonId === m.seasonId);
+  const effect = celebrate
+    ? win(
+        result,
+        rows.find((p) => p.owner === owner),
+      )
+    : undefined;
   const last = tape?.current?.points.at(-1);
   const tip =
     last && m?.phase === "live" ? stage.plot.x + (last.second * stage.plot.w) / 120 : undefined;
@@ -183,7 +274,19 @@ export function Scene({
   }, [proof, mode]);
   return (
     <div ref={root} className="scene" data-mode={mode}>
-      <Canvas {...{ stage, beds, tape, flash, bolt, proof }} />
+      <Canvas
+        {...{ stage, tape, flash, bolt, proof, frozen }}
+        garden={{
+          all: specimens,
+          beds,
+          season: m?.seasonId,
+          epoch: m?.phase === "idle" ? undefined : epoch,
+          owner,
+          first: mode === "first",
+          confirmed,
+          win: effect,
+        }}
+      />
       {children}
       {!proof && (
         <Garden

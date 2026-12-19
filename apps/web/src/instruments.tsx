@@ -61,7 +61,8 @@ export function Payout({
   );
 }
 
-export function useStrike(m?: MarketView) {
+export function useStrike(m?: MarketView, onWitness?: (season: bigint) => void) {
+  const witness = useEffectEvent((season: bigint) => onWitness?.(season));
   const [strike, setStrike] = useState<{ bell: number; flash: boolean } | null>(null);
   const watched = useRef<bigint | undefined>(undefined);
   const settled = useRef(-1n);
@@ -83,7 +84,12 @@ export function useStrike(m?: MarketView) {
     if (season !== undefined && phase === "idle" && season > settled.current)
       settled.current = season;
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!witnessed || bell === null || !arrivedInTime() || document.hidden || media?.matches) {
+    if (!witnessed || bell === null || !arrivedInTime() || document.hidden) {
+      setStrike(null);
+      return;
+    }
+    witness(season);
+    if (media?.matches) {
       setStrike(null);
       return;
     }

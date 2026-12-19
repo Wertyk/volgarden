@@ -96,9 +96,10 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export function fakeSession(mode: string): Session {
   if (mode === "unavailable") throw new Notice("Devnet unavailable");
-  const reading = ["storm", "bell", "main", "first"].includes(mode)
+  let demo = ["storm-win", "calm-win", "both-win", "loss"].includes(mode);
+  const reading = ["storm", "bell", "main", "first", "storm-win", "both-win"].includes(mode)
     ? makeSamples(2.7)
-    : mode === "still"
+    : mode === "still" || demo
       ? makeSamples(0.22)
       : sample;
   let index =
@@ -131,24 +132,32 @@ export function fakeSession(mode: string): Session {
   if (saved) journals.set(player.owner, saved);
   const saveAccount = () => persist("practice:account", { where, player });
   let pool: Partial<MarketView> = {};
-  if (mode === "bell" || mode === "main") {
+  if (mode === "bell" || mode === "main" || demo) {
     // Arrive just before the close with a position bought earlier in the season.
-    index = mode === "bell" ? 1180 : 620;
+    index = mode === "main" ? 620 : 1180;
     season = mode === "bell" ? 4n : 34n;
     where = "rollup";
     const earlier = { ...reading(577), seasonId: season };
-    const invested = 50n * SHARE;
-    const buy = quoteBuy(earlier, player, earlier.lastAt, "storm", invested);
-    if (!buy.ok) throw Error(buy.error);
-    const { stormReserve, calmReserve, collateral } = buy;
-    pool = { stormReserve, calmReserve, collateral };
-    player = {
-      ...player,
-      seasonId: season,
-      storm: buy.out,
-      invested,
-      balance: player.balance - invested,
-    };
+    const sides =
+      mode === "both-win"
+        ? (["storm", "calm"] as const)
+        : mode === "calm-win"
+          ? (["calm"] as const)
+          : (["storm"] as const);
+    for (const side of sides) {
+      const amount = (demo && !player.invested ? 450n : 50n) * SHARE;
+      const buy = quoteBuy({ ...earlier, ...pool }, player, earlier.lastAt, side, amount);
+      if (!buy.ok) throw Error(buy.error);
+      const { stormReserve, calmReserve, collateral } = buy;
+      pool = { stormReserve, calmReserve, collateral };
+      player = {
+        ...player,
+        seasonId: season,
+        [side]: buy.out,
+        invested: player.invested + amount,
+        balance: player.balance - amount,
+      };
+    }
   }
   let slot = 0n;
   let backgroundTicks = 0n;
@@ -166,7 +175,7 @@ export function fakeSession(mode: string): Session {
       garden.push({ ...garden[i % 8], owner: `guest${i.toString().padStart(3, "0")}` });
     }
   }
-  if (mode === "main" || mode === "first") {
+  if (mode === "main" || mode === "first" || demo) {
     garden.splice(3);
     garden[0].storm = 755n * SHARE;
     garden[1].calm = 165n * SHARE;
@@ -191,7 +200,7 @@ export function fakeSession(mode: string): Session {
         meter: { ...m.meter, measuredSeconds: mode === "warm" ? 103 : 600 },
       };
     const request = mode === "bell" ? 1204 : 1200;
-    const callback = mode === "bell" ? 1225 : 1215;
+    const callback = mode === "bell" || demo ? 1225 : 1215;
     if (mode === "drawing" || (index >= request && index < callback)) m.phase = "drawing";
     if (mode === "result" || mode === "void" || index >= callback) {
       if (mode === "void") {
@@ -250,6 +259,7 @@ export function fakeSession(mode: string): Session {
     backgroundTicks = 0n;
     index = 0;
     mode = "live";
+    demo = false;
     pool = {};
     for (const bot of garden) bot.seasonId = season;
   }
@@ -269,7 +279,8 @@ export function fakeSession(mode: string): Session {
         if (!["warm", "idle", "result", "void", "drawing", "paused"].includes(mode)) {
           index++;
           if (index > 1200) backgroundTicks++;
-          if (index >= (mode === "bell" ? 1325 : 1260)) openSeason(season + 1n);
+          if (demo && index === 1260) collect();
+          if (index >= (demo ? 1380 : mode === "bell" ? 1325 : 1260)) openSeason(season + 1n);
           if (index % 40 === 0 && index < 900) {
             const b = garden[(index / 40) % garden.length];
             b[b.storm ? "storm" : "calm"] += 6n * SHARE;
