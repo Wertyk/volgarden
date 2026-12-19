@@ -6,12 +6,14 @@
  * @see https://github.com/codama-idl/codama
  */
 
-export * from "./bufferGuest";
-export * from "./bufferProbe";
-export * from "./delegationMetadataGuest";
-export * from "./delegationMetadataProbe";
-export * from "./delegationRecordGuest";
-export * from "./delegationRecordProbe";
-export * from "./guest";
-export * from "./probe";
+export * from "./authority";
+export * from "./bufferMarket";
+export * from "./bufferPlayer";
+export * from "./delegationMetadataMarket";
+export * from "./delegationMetadataPlayer";
+export * from "./delegationRecordMarket";
+export * from "./delegationRecordPlayer";
+export * from "./market";
+export * from "./mint";
+export * from "./player";
 export * from "./programIdentity";

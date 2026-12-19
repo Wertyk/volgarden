@@ -48,7 +48,7 @@ export function getTickDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type TickInstruction<
   TProgram extends string = typeof VOLGARDEN_PROGRAM_ADDRESS,
-  TAccountProbe extends string | AccountMeta<string> = string,
+  TAccountMarket extends string | AccountMeta<string> = string,
   TAccountFeed extends string | AccountMeta<string> = string,
   TAccountInstructionsSysvar extends string | AccountMeta<string> =
     "Sysvar1nstructions1111111111111111111111111",
@@ -57,9 +57,9 @@ export type TickInstruction<
   InstructionWithData<ReadonlyUint8Array> &
   InstructionWithAccounts<
     [
-      TAccountProbe extends string
-        ? WritableAccount<TAccountProbe>
-        : TAccountProbe,
+      TAccountMarket extends string
+        ? WritableAccount<TAccountMarket>
+        : TAccountMarket,
       TAccountFeed extends string
         ? ReadonlyAccount<TAccountFeed>
         : TAccountFeed,
@@ -98,31 +98,31 @@ export function getTickInstructionDataCodec(): FixedSizeCodec<
 }
 
 export type TickInput<
-  TAccountProbe extends InstructionAccountInput = InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput = InstructionAccountInput,
   TAccountFeed extends InstructionAccountInput = InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
 > = {
-  probe: TAccountProbe;
+  market: TAccountMarket;
   feed: TAccountFeed;
   instructionsSysvar?: TAccountInstructionsSysvar;
 };
 
 export function getTickInstruction<
-  TAccountProbe extends InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput,
   TAccountFeed extends InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput,
   TProgramAddress extends Address = typeof VOLGARDEN_PROGRAM_ADDRESS,
 >(
-  input: TickInput<TAccountProbe, TAccountFeed, TAccountInstructionsSysvar>,
+  input: TickInput<TAccountMarket, TAccountFeed, TAccountInstructionsSysvar>,
   config?: {
     programAddress?: TProgramAddress | { readonly address: TProgramAddress };
   },
 ): TickInstruction<
   TProgramAddress,
   ResolvedInstructionAccountMeta<
-    TAccountProbe,
-    InstructionAccountInputAddress<TAccountProbe>
+    TAccountMarket,
+    InstructionAccountInputAddress<TAccountMarket>
   >,
   ResolvedInstructionAccountMeta<
     TAccountFeed,
@@ -146,7 +146,7 @@ export function getTickInstruction<
 
   // Original accounts.
   const originalAccounts = {
-    probe: { value: input.probe ?? null, isSigner: false, isWritable: true },
+    market: { value: input.market ?? null, isSigner: false, isWritable: true },
     feed: { value: input.feed ?? null, isSigner: false, isWritable: false },
     instructionsSysvar: {
       value: input.instructionsSysvar ?? null,
@@ -167,7 +167,7 @@ export function getTickInstruction<
 
   return Object.freeze({
     accounts: [
-      getAccountMeta("probe", accounts.probe),
+      getAccountMeta("market", accounts.market),
       getAccountMeta("feed", accounts.feed),
       getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
     ],
@@ -176,8 +176,8 @@ export function getTickInstruction<
   } as TickInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountProbe,
-      InstructionAccountInputAddress<TAccountProbe>
+      TAccountMarket,
+      InstructionAccountInputAddress<TAccountMarket>
     >,
     ResolvedInstructionAccountMeta<
       TAccountFeed,
@@ -196,7 +196,7 @@ export type ParsedTickInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    probe: TAccountMetas[0];
+    market: TAccountMetas[0];
     feed: TAccountMetas[1];
     instructionsSysvar: TAccountMetas[2];
   };
@@ -229,7 +229,7 @@ export function parseTickInstruction<
   return {
     programAddress: instruction.programAddress,
     accounts: {
-      probe: getNextAccount(),
+      market: getNextAccount(),
       feed: getNextAccount(),
       instructionsSysvar: getNextAccount(),
     },

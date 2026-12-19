@@ -1,90 +1,135 @@
 use anchor_lang::prelude::*;
+use volgarden_domain as domain;
 
-#[account]
-#[derive(Default, InitSpace)]
-pub struct Probe {
+// Anchor cannot derive IdlBuild for foreign types. Keep the public field names,
+// including explicit padding, and prove each cast on both the host and SBF.
+macro_rules! mirror {
+    ($name:ident { $($field:ident: $ty:tt,)* }) => {
+        #[zero_copy]
+        pub struct $name { $(pub $field: $ty,)* }
+
+        const _: () = {
+            use core::mem::{align_of, offset_of, size_of};
+            assert!(size_of::<$name>() == size_of::<domain::$name>());
+            assert!(align_of::<$name>() == align_of::<domain::$name>());
+            $(assert!(offset_of!($name, $field) == offset_of!(domain::$name, $field));)*
+        };
+    };
+}
+
+mirror! { Config {
+    strike_mul_ppm: u64,
+    seed_max: u64,
+    rate_window: u32,
+    fee_ppm: u32,
+} }
+
+mirror! { Meter {
+    prev_price: i64,
+    last_tick_at: i64,
+    samples: u64,
+    price_changes: u64,
+    stale_ticks: u64,
+    rate: u64,
+    second_sum: u64,
+    n: u32,
+    measured_seconds: u32,
+} }
+
+mirror! { Checkpoint {
+    price: i64,
+    sum_sq: u64,
+} }
+
+mirror! { SeasonResult {
+    season_id: u64,
+    escrow: u64,
+    storm_ppm: u64,
+    v: u64,
+    k: u64,
+    open_positions: u32,
+    bell: u8,
+    void: u8,
+    padding: [u8; 2],
+} }
+
+mirror! { MarketState {
+    treasury: u64,
+    season_id: u64,
+    opened_at: i64,
+    bell_requested_at: i64,
+    first_bell_at: i64,
+    last_at: i64,
+    k: u64,
+    storm_reserve: u64,
+    calm_reserve: u64,
+    collateral: u64,
+    sum_sq: u64,
+    config: Config,
+    meter: Meter,
+    open_positions: u32,
+    phase: u8,
+    covered_seconds: u8,
+    filled: u8,
+    padding: u8,
+    checkpoints: [Checkpoint; 120],
+    results: [SeasonResult; 32],
+} }
+
+mirror! { PlayerState {
+    balance: u64,
+    season_id: u64,
+    storm: u64,
+    calm: u64,
+    invested: u64,
+    proceeds: u64,
+    pnl: i64,
+    seasons_played: u64,
+    best_season: i64,
+    realized: i64,
+    prior_best: i64,
+} }
+
+#[account(zero_copy)]
+pub struct Market {
     pub admin: Pubkey,
     pub feed: Pubkey,
     pub crank: Pubkey,
-    pub ticks: u64,
-    pub stale_ticks: u64,
-    pub last_price: i64,
-    pub last_publish_time: i64,
-    pub first_tick_slot: u64,
     pub last_tick_slot: u64,
-    pub first_tick_time: i64,
-    pub last_tick_time: i64,
-    pub max_slot_gap: u64,
-    pub price_changes: u64,
-    pub vrf_status: VrfStatus,
-    pub request_slot: u64,
-    pub fulfil_slot: u64,
-    pub randomness: [u8; 32],
-    pub request_time: i64,
+    pub crank_sequence: u64,
+    pub season_samples: u64,
+    pub bell_attempt: u64,
+    pub mint: Pubkey,
+    pub bump: u8,
+    pub mint_bump: u8,
+    pub authority_bump: u8,
+    pub delegated: u8,
+    pub market_commits: u8,
+    pub padding: [u8; 3],
+    pub state: MarketState,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq, InitSpace)]
-pub enum VrfStatus {
-    #[default]
-    Idle,
-    Pending,
-    Fulfilled,
-}
-
-#[account]
-#[derive(InitSpace)]
-pub struct Guest {
+#[account(zero_copy)]
+pub struct Player {
     pub owner: Pubkey,
-    pub counter: u64,
+    pub market: Pubkey,
+    pub bump: u8,
+    pub padding: [u8; 7],
+    pub state: PlayerState,
 }
 
-#[error_code]
-pub enum ProbeError {
-    #[msg("Invalid interval or crank state")]
-    InvalidSchedule,
-    #[msg("Randomness request still active")]
-    Pending,
-    #[msg("Unexpected randomness callback")]
-    UnexpectedCallback,
-}
-
-// MagicBlock PriceUpdateV3, WIF/USD. Timestamps use whole seconds.
-fn fresh_price(now: i64, data: &[u8]) -> Option<(i64, i64)> {
-    let price = i64::from_le_bytes(data.get(73..81)?.try_into().ok()?);
-    let published = i64::from_le_bytes(data.get(93..101)?.try_into().ok()?);
-    let age = now.checked_sub(published)?;
-    (price > 0 && (0..=5).contains(&age)).then_some((price, published))
-}
-
-impl Probe {
-    pub fn observe(&mut self, slot: u64, now: i64, data: &[u8]) -> Result<()> {
-        if self.ticks == 0 {
-            self.first_tick_slot = slot;
-            self.first_tick_time = now;
-        } else {
-            let gap = slot
-                .checked_sub(self.last_tick_slot)
-                .ok_or(ProgramError::ArithmeticOverflow)?;
-            self.max_slot_gap = self.max_slot_gap.max(gap);
-        }
-        self.last_tick_slot = slot;
-        self.last_tick_time = now;
-        self.ticks = increment(self.ticks)?;
-        if let Some((price, published)) = fresh_price(now, data) {
-            if self.last_price != 0 && self.last_price != price {
-                self.price_changes = increment(self.price_changes)?;
-            }
-            self.last_price = price;
-            self.last_publish_time = published;
-        } else {
-            self.stale_ticks = increment(self.stale_ticks)?;
-        }
-        Ok(())
+impl Market {
+    pub const SPACE: usize = 8 + size_of::<Self>();
+    pub fn domain(&mut self) -> &mut domain::MarketState {
+        bytemuck::cast_mut(&mut self.state)
     }
 }
 
-pub fn increment(value: u64) -> Result<u64> {
-    Ok(value
-        .checked_add(1)
-        .ok_or(ProgramError::ArithmeticOverflow)?)
+impl Player {
+    pub const SPACE: usize = 8 + size_of::<Self>();
+    pub fn domain(&mut self) -> &mut domain::PlayerState {
+        bytemuck::cast_mut(&mut self.state)
+    }
 }
+
+const _: () = assert!(Market::SPACE < 10_240);

@@ -36,68 +36,102 @@ import {
   type SelfPlanAndSendFunctions,
 } from "@solana/kit/program-client-core";
 import {
-  getGuestCodec,
-  getProbeCodec,
-  type Guest,
-  type GuestArgs,
-  type Probe,
-  type ProbeArgs,
+  getMarketCodec,
+  getPlayerCodec,
+  type Market,
+  type MarketArgs,
+  type Player,
+  type PlayerArgs,
 } from "../accounts";
 import {
+  getBuyInstructionAsync,
   getCancelTickInstruction,
-  getCloseGuestInstructionAsync,
-  getDelegateProbeInstructionAsync,
-  getInitializeProbeInstructionAsync,
-  getOnRandomInstruction,
-  getOpenGuestInstructionAsync,
-  getPokeInstructionAsync,
+  getCommitMarketInstruction,
+  getDelegateMarketInstructionAsync,
+  getExitInstructionAsync,
+  getHarvestInstruction,
+  getInitializeInstructionAsync,
+  getJoinInstructionAsync,
+  getOnBellInstruction,
   getProcessUndelegationInstructionAsync,
-  getRequestRandomInstructionAsync,
+  getRejoinInstructionAsync,
+  getRingBellInstructionAsync,
   getScheduleTickInstruction,
+  getSellInstructionAsync,
+  getSetConfigInstruction,
+  getTickFallbackInstruction,
   getTickInstruction,
+  getVoidSeasonInstruction,
+  getWithdrawInstructionAsync,
+  parseBuyInstruction,
   parseCancelTickInstruction,
-  parseCloseGuestInstruction,
-  parseDelegateProbeInstruction,
-  parseInitializeProbeInstruction,
-  parseOnRandomInstruction,
-  parseOpenGuestInstruction,
-  parsePokeInstruction,
+  parseCommitMarketInstruction,
+  parseDelegateMarketInstruction,
+  parseExitInstruction,
+  parseHarvestInstruction,
+  parseInitializeInstruction,
+  parseJoinInstruction,
+  parseOnBellInstruction,
   parseProcessUndelegationInstruction,
-  parseRequestRandomInstruction,
+  parseRejoinInstruction,
+  parseRingBellInstruction,
   parseScheduleTickInstruction,
+  parseSellInstruction,
+  parseSetConfigInstruction,
+  parseTickFallbackInstruction,
   parseTickInstruction,
+  parseVoidSeasonInstruction,
+  parseWithdrawInstruction,
+  type BuyAsyncInput,
   type CancelTickInput,
-  type CloseGuestAsyncInput,
-  type DelegateProbeAsyncInput,
-  type InitializeProbeAsyncInput,
-  type OnRandomInput,
-  type OpenGuestAsyncInput,
+  type CommitMarketInput,
+  type DelegateMarketAsyncInput,
+  type ExitAsyncInput,
+  type HarvestInput,
+  type InitializeAsyncInput,
+  type JoinAsyncInput,
+  type OnBellInput,
+  type ParsedBuyInstruction,
   type ParsedCancelTickInstruction,
-  type ParsedCloseGuestInstruction,
-  type ParsedDelegateProbeInstruction,
-  type ParsedInitializeProbeInstruction,
-  type ParsedOnRandomInstruction,
-  type ParsedOpenGuestInstruction,
-  type ParsedPokeInstruction,
+  type ParsedCommitMarketInstruction,
+  type ParsedDelegateMarketInstruction,
+  type ParsedExitInstruction,
+  type ParsedHarvestInstruction,
+  type ParsedInitializeInstruction,
+  type ParsedJoinInstruction,
+  type ParsedOnBellInstruction,
   type ParsedProcessUndelegationInstruction,
-  type ParsedRequestRandomInstruction,
+  type ParsedRejoinInstruction,
+  type ParsedRingBellInstruction,
   type ParsedScheduleTickInstruction,
+  type ParsedSellInstruction,
+  type ParsedSetConfigInstruction,
+  type ParsedTickFallbackInstruction,
   type ParsedTickInstruction,
-  type PokeAsyncInput,
+  type ParsedVoidSeasonInstruction,
+  type ParsedWithdrawInstruction,
   type ProcessUndelegationAsyncInput,
-  type RequestRandomAsyncInput,
+  type RejoinAsyncInput,
+  type RingBellAsyncInput,
   type ScheduleTickInput,
+  type SellAsyncInput,
+  type SetConfigInput,
+  type TickFallbackInput,
   type TickInput,
+  type VoidSeasonInput,
+  type WithdrawAsyncInput,
 } from "../instructions";
 import {
-  findBufferGuestPda,
-  findBufferProbePda,
-  findDelegationMetadataGuestPda,
-  findDelegationMetadataProbePda,
-  findDelegationRecordGuestPda,
-  findDelegationRecordProbePda,
-  findGuestPda,
-  findProbePda,
+  findAuthorityPda,
+  findBufferMarketPda,
+  findBufferPlayerPda,
+  findDelegationMetadataMarketPda,
+  findDelegationMetadataPlayerPda,
+  findDelegationRecordMarketPda,
+  findDelegationRecordPlayerPda,
+  findMarketPda,
+  findMintPda,
+  findPlayerPda,
   findProgramIdentityPda,
 } from "../pdas";
 
@@ -105,10 +139,10 @@ export const VOLGARDEN_PROGRAM_ADDRESS =
   "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa" as Address<"F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa">;
 
 export const VolgardenAccount = {
-  0: "Guest",
-  1: "Probe",
-  Guest: 0,
-  Probe: 1,
+  0: "Market",
+  1: "Player",
+  Market: 0,
+  Player: 1,
 } as const;
 
 export type VolgardenAccount = (typeof VolgardenAccount)[Exclude<
@@ -124,23 +158,23 @@ export function identifyVolgardenAccount(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([42, 159, 151, 232, 17, 150, 89, 149]),
+        new Uint8Array([219, 190, 213, 55, 0, 227, 198, 154]),
       ),
       0,
     )
   ) {
-    return VolgardenAccount.Guest;
+    return VolgardenAccount.Market;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([232, 175, 197, 139, 241, 255, 171, 87]),
+        new Uint8Array([205, 222, 112, 7, 165, 155, 206, 218]),
       ),
       0,
     )
   ) {
-    return VolgardenAccount.Probe;
+    return VolgardenAccount.Player;
   }
   throw new SolanaError(
     SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_ACCOUNT,
@@ -148,29 +182,140 @@ export function identifyVolgardenAccount(
   );
 }
 
+export const VolgardenEvent = {
+  0: "BellRequested",
+  1: "Harvested",
+  2: "SeasonOpened",
+  3: "SeasonSettled",
+  4: "Ticked",
+  5: "Traded",
+  BellRequested: 0,
+  Harvested: 1,
+  SeasonOpened: 2,
+  SeasonSettled: 3,
+  Ticked: 4,
+  Traded: 5,
+} as const;
+
+export type VolgardenEvent = (typeof VolgardenEvent)[Exclude<
+  keyof typeof VolgardenEvent,
+  number
+>];
+
+export function identifyVolgardenEvent(
+  event: { data: ReadonlyUint8Array } | ReadonlyUint8Array,
+): VolgardenEvent {
+  const data = "data" in event ? event.data : event;
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([142, 213, 119, 88, 3, 34, 75, 99]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.BellRequested;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([249, 229, 78, 151, 106, 185, 149, 11]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.Harvested;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([188, 53, 161, 112, 10, 91, 118, 131]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.SeasonOpened;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([185, 109, 235, 126, 198, 149, 137, 211]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.SeasonSettled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([62, 38, 144, 106, 104, 131, 254, 110]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.Ticked;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([225, 202, 73, 175, 147, 43, 160, 150]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenEvent.Traded;
+  }
+  throw new Error(
+    "The provided event could not be identified as a volgarden event.",
+  );
+}
+
 export const VolgardenInstruction = {
-  0: "CancelTick",
-  1: "CloseGuest",
-  2: "DelegateProbe",
-  3: "InitializeProbe",
-  4: "OnRandom",
-  5: "OpenGuest",
-  6: "Poke",
-  7: "ProcessUndelegation",
-  8: "RequestRandom",
-  9: "ScheduleTick",
-  10: "Tick",
-  CancelTick: 0,
-  CloseGuest: 1,
-  DelegateProbe: 2,
-  InitializeProbe: 3,
-  OnRandom: 4,
-  OpenGuest: 5,
-  Poke: 6,
-  ProcessUndelegation: 7,
-  RequestRandom: 8,
-  ScheduleTick: 9,
-  Tick: 10,
+  0: "Buy",
+  1: "CancelTick",
+  2: "CommitMarket",
+  3: "DelegateMarket",
+  4: "Exit",
+  5: "Harvest",
+  6: "Initialize",
+  7: "Join",
+  8: "OnBell",
+  9: "ProcessUndelegation",
+  10: "Rejoin",
+  11: "RingBell",
+  12: "ScheduleTick",
+  13: "Sell",
+  14: "SetConfig",
+  15: "Tick",
+  16: "TickFallback",
+  17: "VoidSeason",
+  18: "Withdraw",
+  Buy: 0,
+  CancelTick: 1,
+  CommitMarket: 2,
+  DelegateMarket: 3,
+  Exit: 4,
+  Harvest: 5,
+  Initialize: 6,
+  Join: 7,
+  OnBell: 8,
+  ProcessUndelegation: 9,
+  Rejoin: 10,
+  RingBell: 11,
+  ScheduleTick: 12,
+  Sell: 13,
+  SetConfig: 14,
+  Tick: 15,
+  TickFallback: 16,
+  VoidSeason: 17,
+  Withdraw: 18,
 } as const;
 
 export type VolgardenInstruction = (typeof VolgardenInstruction)[Exclude<
@@ -186,6 +331,17 @@ export function identifyVolgardenInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([102, 6, 61, 18, 1, 218, 235, 234]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.Buy;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([59, 97, 65, 34, 160, 203, 9, 67]),
       ),
       0,
@@ -197,67 +353,78 @@ export function identifyVolgardenInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([113, 214, 24, 111, 208, 57, 244, 92]),
+        new Uint8Array([155, 54, 116, 248, 97, 212, 7, 212]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.CloseGuest;
+    return VolgardenInstruction.CommitMarket;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([219, 98, 51, 77, 21, 218, 151, 164]),
+        new Uint8Array([223, 125, 110, 148, 99, 176, 143, 72]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.DelegateProbe;
+    return VolgardenInstruction.DelegateMarket;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([182, 94, 156, 201, 68, 48, 111, 224]),
+        new Uint8Array([234, 32, 12, 71, 126, 5, 219, 160]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.InitializeProbe;
+    return VolgardenInstruction.Exit;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([63, 228, 76, 134, 243, 20, 117, 170]),
+        new Uint8Array([228, 241, 31, 182, 53, 169, 59, 199]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.OnRandom;
+    return VolgardenInstruction.Harvest;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([72, 236, 3, 210, 243, 17, 131, 50]),
+        new Uint8Array([175, 175, 109, 31, 13, 152, 155, 237]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.OpenGuest;
+    return VolgardenInstruction.Initialize;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([46, 24, 16, 107, 212, 9, 17, 5]),
+        new Uint8Array([206, 55, 2, 106, 113, 220, 17, 163]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.Poke;
+    return VolgardenInstruction.Join;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([140, 83, 192, 5, 178, 154, 34, 227]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.OnBell;
   }
   if (
     containsBytes(
@@ -274,12 +441,23 @@ export function identifyVolgardenInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([207, 14, 111, 34, 54, 56, 12, 90]),
+        new Uint8Array([59, 57, 36, 98, 122, 171, 242, 10]),
       ),
       0,
     )
   ) {
-    return VolgardenInstruction.RequestRandom;
+    return VolgardenInstruction.Rejoin;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([21, 87, 18, 42, 178, 204, 151, 78]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.RingBell;
   }
   if (
     containsBytes(
@@ -296,12 +474,67 @@ export function identifyVolgardenInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([51, 230, 133, 164, 1, 127, 131, 173]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.Sell;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([108, 158, 154, 175, 212, 98, 52, 66]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.SetConfig;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([92, 79, 44, 8, 101, 80, 63, 15]),
       ),
       0,
     )
   ) {
     return VolgardenInstruction.Tick;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([33, 108, 146, 31, 142, 192, 136, 216]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.TickFallback;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([150, 75, 163, 245, 216, 247, 96, 205]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.VoidSeason;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([183, 18, 70, 156, 148, 109, 161, 34]),
+      ),
+      0,
+    )
+  ) {
+    return VolgardenInstruction.Withdraw;
   }
   throw new SolanaError(
     SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_INSTRUCTION,
@@ -313,44 +546,75 @@ export type ParsedVolgardenInstruction<
   TProgram extends string = "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa",
 > =
   | ({
+      instructionType: typeof VolgardenInstruction.Buy;
+    } & ParsedBuyInstruction<TProgram>)
+  | ({
       instructionType: typeof VolgardenInstruction.CancelTick;
     } & ParsedCancelTickInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.CloseGuest;
-    } & ParsedCloseGuestInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.CommitMarket;
+    } & ParsedCommitMarketInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.DelegateProbe;
-    } & ParsedDelegateProbeInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.DelegateMarket;
+    } & ParsedDelegateMarketInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.InitializeProbe;
-    } & ParsedInitializeProbeInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.Exit;
+    } & ParsedExitInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.OnRandom;
-    } & ParsedOnRandomInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.Harvest;
+    } & ParsedHarvestInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.OpenGuest;
-    } & ParsedOpenGuestInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.Initialize;
+    } & ParsedInitializeInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.Poke;
-    } & ParsedPokeInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.Join;
+    } & ParsedJoinInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.OnBell;
+    } & ParsedOnBellInstruction<TProgram>)
   | ({
       instructionType: typeof VolgardenInstruction.ProcessUndelegation;
     } & ParsedProcessUndelegationInstruction<TProgram>)
   | ({
-      instructionType: typeof VolgardenInstruction.RequestRandom;
-    } & ParsedRequestRandomInstruction<TProgram>)
+      instructionType: typeof VolgardenInstruction.Rejoin;
+    } & ParsedRejoinInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.RingBell;
+    } & ParsedRingBellInstruction<TProgram>)
   | ({
       instructionType: typeof VolgardenInstruction.ScheduleTick;
     } & ParsedScheduleTickInstruction<TProgram>)
   | ({
+      instructionType: typeof VolgardenInstruction.Sell;
+    } & ParsedSellInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.SetConfig;
+    } & ParsedSetConfigInstruction<TProgram>)
+  | ({
       instructionType: typeof VolgardenInstruction.Tick;
-    } & ParsedTickInstruction<TProgram>);
+    } & ParsedTickInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.TickFallback;
+    } & ParsedTickFallbackInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.VoidSeason;
+    } & ParsedVoidSeasonInstruction<TProgram>)
+  | ({
+      instructionType: typeof VolgardenInstruction.Withdraw;
+    } & ParsedWithdrawInstruction<TProgram>);
 
 export function parseVolgardenInstruction<TProgram extends string>(
   instruction: Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array>,
 ): ParsedVolgardenInstruction<TProgram> {
   const instructionType = identifyVolgardenInstruction(instruction);
   switch (instructionType) {
+    case VolgardenInstruction.Buy: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.Buy,
+        ...parseBuyInstruction(instruction),
+      };
+    }
     case VolgardenInstruction.CancelTick: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -358,46 +622,53 @@ export function parseVolgardenInstruction<TProgram extends string>(
         ...parseCancelTickInstruction(instruction),
       };
     }
-    case VolgardenInstruction.CloseGuest: {
+    case VolgardenInstruction.CommitMarket: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.CloseGuest,
-        ...parseCloseGuestInstruction(instruction),
+        instructionType: VolgardenInstruction.CommitMarket,
+        ...parseCommitMarketInstruction(instruction),
       };
     }
-    case VolgardenInstruction.DelegateProbe: {
+    case VolgardenInstruction.DelegateMarket: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.DelegateProbe,
-        ...parseDelegateProbeInstruction(instruction),
+        instructionType: VolgardenInstruction.DelegateMarket,
+        ...parseDelegateMarketInstruction(instruction),
       };
     }
-    case VolgardenInstruction.InitializeProbe: {
+    case VolgardenInstruction.Exit: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.InitializeProbe,
-        ...parseInitializeProbeInstruction(instruction),
+        instructionType: VolgardenInstruction.Exit,
+        ...parseExitInstruction(instruction),
       };
     }
-    case VolgardenInstruction.OnRandom: {
+    case VolgardenInstruction.Harvest: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.OnRandom,
-        ...parseOnRandomInstruction(instruction),
+        instructionType: VolgardenInstruction.Harvest,
+        ...parseHarvestInstruction(instruction),
       };
     }
-    case VolgardenInstruction.OpenGuest: {
+    case VolgardenInstruction.Initialize: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.OpenGuest,
-        ...parseOpenGuestInstruction(instruction),
+        instructionType: VolgardenInstruction.Initialize,
+        ...parseInitializeInstruction(instruction),
       };
     }
-    case VolgardenInstruction.Poke: {
+    case VolgardenInstruction.Join: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.Poke,
-        ...parsePokeInstruction(instruction),
+        instructionType: VolgardenInstruction.Join,
+        ...parseJoinInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.OnBell: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.OnBell,
+        ...parseOnBellInstruction(instruction),
       };
     }
     case VolgardenInstruction.ProcessUndelegation: {
@@ -407,11 +678,18 @@ export function parseVolgardenInstruction<TProgram extends string>(
         ...parseProcessUndelegationInstruction(instruction),
       };
     }
-    case VolgardenInstruction.RequestRandom: {
+    case VolgardenInstruction.Rejoin: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: VolgardenInstruction.RequestRandom,
-        ...parseRequestRandomInstruction(instruction),
+        instructionType: VolgardenInstruction.Rejoin,
+        ...parseRejoinInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.RingBell: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.RingBell,
+        ...parseRingBellInstruction(instruction),
       };
     }
     case VolgardenInstruction.ScheduleTick: {
@@ -421,11 +699,46 @@ export function parseVolgardenInstruction<TProgram extends string>(
         ...parseScheduleTickInstruction(instruction),
       };
     }
+    case VolgardenInstruction.Sell: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.Sell,
+        ...parseSellInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.SetConfig: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.SetConfig,
+        ...parseSetConfigInstruction(instruction),
+      };
+    }
     case VolgardenInstruction.Tick: {
       assertIsInstructionWithAccounts(instruction);
       return {
         instructionType: VolgardenInstruction.Tick,
         ...parseTickInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.TickFallback: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.TickFallback,
+        ...parseTickFallbackInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.VoidSeason: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.VoidSeason,
+        ...parseVoidSeasonInstruction(instruction),
+      };
+    }
+    case VolgardenInstruction.Withdraw: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: VolgardenInstruction.Withdraw,
+        ...parseWithdrawInstruction(instruction),
       };
     }
     default:
@@ -449,74 +762,107 @@ export type VolgardenPlugin = {
 };
 
 export type VolgardenPluginAccounts = {
-  guest: ReturnType<typeof getGuestCodec> &
-    SelfFetchFunctions<GuestArgs, Guest>;
-  probe: ReturnType<typeof getProbeCodec> &
-    SelfFetchFunctions<ProbeArgs, Probe>;
+  market: ReturnType<typeof getMarketCodec> &
+    SelfFetchFunctions<MarketArgs, Market>;
+  player: ReturnType<typeof getPlayerCodec> &
+    SelfFetchFunctions<PlayerArgs, Player>;
 };
 
 export type VolgardenPluginInstructions = {
+  buy: (
+    input: BuyAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getBuyInstructionAsync> & SelfPlanAndSendFunctions;
   cancelTick: (
     input: CancelTickInput,
     config?: { programAddress?: Address | HasAddress },
   ) => ReturnType<typeof getCancelTickInstruction> & SelfPlanAndSendFunctions;
-  closeGuest: (
-    input: CloseGuestAsyncInput,
+  commitMarket: (
+    input: CommitMarketInput,
     config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getCloseGuestInstructionAsync> &
+  ) => ReturnType<typeof getCommitMarketInstruction> & SelfPlanAndSendFunctions;
+  delegateMarket: (
+    input: DelegateMarketAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getDelegateMarketInstructionAsync> &
     SelfPlanAndSendFunctions;
-  delegateProbe: (
-    input: DelegateProbeAsyncInput,
+  exit: (
+    input: ExitAsyncInput,
     config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getDelegateProbeInstructionAsync> &
+  ) => ReturnType<typeof getExitInstructionAsync> & SelfPlanAndSendFunctions;
+  harvest: (
+    input: HarvestInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getHarvestInstruction> & SelfPlanAndSendFunctions;
+  initialize: (
+    input: InitializeAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getInitializeInstructionAsync> &
     SelfPlanAndSendFunctions;
-  initializeProbe: (
-    input: InitializeProbeAsyncInput,
+  join: (
+    input: MakeOptional<JoinAsyncInput, "payer">,
     config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getInitializeProbeInstructionAsync> &
-    SelfPlanAndSendFunctions;
-  onRandom: (
-    input: OnRandomInput,
+  ) => ReturnType<typeof getJoinInstructionAsync> & SelfPlanAndSendFunctions;
+  onBell: (
+    input: OnBellInput,
     config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getOnRandomInstruction> & SelfPlanAndSendFunctions;
-  openGuest: (
-    input: MakeOptional<OpenGuestAsyncInput, "payer">,
-    config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getOpenGuestInstructionAsync> &
-    SelfPlanAndSendFunctions;
-  poke: (
-    input: PokeAsyncInput,
-    config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getPokeInstructionAsync> & SelfPlanAndSendFunctions;
+  ) => ReturnType<typeof getOnBellInstruction> & SelfPlanAndSendFunctions;
   processUndelegation: (
     input: MakeOptional<ProcessUndelegationAsyncInput, "payer">,
     config?: { programAddress?: Address | HasAddress },
   ) => ReturnType<typeof getProcessUndelegationInstructionAsync> &
     SelfPlanAndSendFunctions;
-  requestRandom: (
-    input: MakeOptional<RequestRandomAsyncInput, "payer">,
+  rejoin: (
+    input: MakeOptional<RejoinAsyncInput, "payer">,
     config?: { programAddress?: Address | HasAddress },
-  ) => ReturnType<typeof getRequestRandomInstructionAsync> &
+  ) => ReturnType<typeof getRejoinInstructionAsync> & SelfPlanAndSendFunctions;
+  ringBell: (
+    input: MakeOptional<RingBellAsyncInput, "payer">,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getRingBellInstructionAsync> &
     SelfPlanAndSendFunctions;
   scheduleTick: (
     input: ScheduleTickInput,
     config?: { programAddress?: Address | HasAddress },
   ) => ReturnType<typeof getScheduleTickInstruction> & SelfPlanAndSendFunctions;
+  sell: (
+    input: SellAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getSellInstructionAsync> & SelfPlanAndSendFunctions;
+  setConfig: (
+    input: SetConfigInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getSetConfigInstruction> & SelfPlanAndSendFunctions;
   tick: (
     input: TickInput,
     config?: { programAddress?: Address | HasAddress },
   ) => ReturnType<typeof getTickInstruction> & SelfPlanAndSendFunctions;
+  tickFallback: (
+    input: TickFallbackInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getTickFallbackInstruction> & SelfPlanAndSendFunctions;
+  voidSeason: (
+    input: VoidSeasonInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getVoidSeasonInstruction> & SelfPlanAndSendFunctions;
+  withdraw: (
+    input: WithdrawAsyncInput,
+    config?: { programAddress?: Address | HasAddress },
+  ) => ReturnType<typeof getWithdrawInstructionAsync> &
+    SelfPlanAndSendFunctions;
 };
 
 export type VolgardenPluginPdas = {
-  guest: typeof findGuestPda;
-  bufferProbe: typeof findBufferProbePda;
-  delegationRecordProbe: typeof findDelegationRecordProbePda;
-  delegationMetadataProbe: typeof findDelegationMetadataProbePda;
-  probe: typeof findProbePda;
-  bufferGuest: typeof findBufferGuestPda;
-  delegationRecordGuest: typeof findDelegationRecordGuestPda;
-  delegationMetadataGuest: typeof findDelegationMetadataGuestPda;
+  player: typeof findPlayerPda;
+  bufferMarket: typeof findBufferMarketPda;
+  delegationRecordMarket: typeof findDelegationRecordMarketPda;
+  delegationMetadataMarket: typeof findDelegationMetadataMarketPda;
+  market: typeof findMarketPda;
+  authority: typeof findAuthorityPda;
+  mint: typeof findMintPda;
+  bufferPlayer: typeof findBufferPlayerPda;
+  delegationRecordPlayer: typeof findDelegationRecordPlayerPda;
+  delegationMetadataPlayer: typeof findDelegationMetadataPlayerPda;
   programIdentity: typeof findProgramIdentityPda;
 };
 
@@ -536,10 +882,18 @@ export function volgardenProgram(
     return extendClient(client, {
       volgarden: {
         accounts: {
-          guest: addSelfFetchFunctions(client, getGuestCodec()),
-          probe: addSelfFetchFunctions(client, getProbeCodec()),
+          market: addSelfFetchFunctions(client, getMarketCodec()),
+          player: addSelfFetchFunctions(client, getPlayerCodec()),
         },
         instructions: {
+          buy: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getBuyInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
           cancelTick: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
@@ -548,42 +902,50 @@ export function volgardenProgram(
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
-          closeGuest: (input, instructionConfig) =>
+          commitMarket: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getCloseGuestInstructionAsync(input, {
+              getCommitMarketInstruction(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
-          delegateProbe: (input, instructionConfig) =>
+          delegateMarket: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getDelegateProbeInstructionAsync(input, {
+              getDelegateMarketInstructionAsync(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
-          initializeProbe: (input, instructionConfig) =>
+          exit: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getInitializeProbeInstructionAsync(input, {
+              getExitInstructionAsync(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
-          onRandom: (input, instructionConfig) =>
+          harvest: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getOnRandomInstruction(input, {
+              getHarvestInstruction(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
-          openGuest: (input, instructionConfig) =>
+          initialize: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getOpenGuestInstructionAsync(
+              getInitializeInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
+          join: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getJoinInstructionAsync(
                 { ...input, payer: input.payer ?? client.payer },
                 {
                   programAddress:
@@ -591,10 +953,10 @@ export function volgardenProgram(
                 },
               ),
             ),
-          poke: (input, instructionConfig) =>
+          onBell: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getPokeInstructionAsync(input, {
+              getOnBellInstruction(input, {
                 programAddress:
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
@@ -610,10 +972,21 @@ export function volgardenProgram(
                 },
               ),
             ),
-          requestRandom: (input, instructionConfig) =>
+          rejoin: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
-              getRequestRandomInstructionAsync(
+              getRejoinInstructionAsync(
+                { ...input, payer: input.payer ?? client.payer },
+                {
+                  programAddress:
+                    instructionConfig?.programAddress ?? config.programAddress,
+                },
+              ),
+            ),
+          ringBell: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getRingBellInstructionAsync(
                 { ...input, payer: input.payer ?? client.payer },
                 {
                   programAddress:
@@ -629,6 +1002,22 @@ export function volgardenProgram(
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
+          sell: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getSellInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
+          setConfig: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getSetConfigInstruction(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
           tick: (input, instructionConfig) =>
             addSelfPlanAndSendFunctions(
               client,
@@ -637,45 +1026,79 @@ export function volgardenProgram(
                   instructionConfig?.programAddress ?? config.programAddress,
               }),
             ),
+          tickFallback: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getTickFallbackInstruction(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
+          voidSeason: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getVoidSeasonInstruction(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
+          withdraw: (input, instructionConfig) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getWithdrawInstructionAsync(input, {
+                programAddress:
+                  instructionConfig?.programAddress ?? config.programAddress,
+              }),
+            ),
         },
         pdas: {
-          guest: (seeds, pdaConfig) =>
-            findGuestPda(seeds, {
+          player: (seeds, pdaConfig) =>
+            findPlayerPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          bufferProbe: (seeds, pdaConfig) =>
-            findBufferProbePda(seeds, {
+          bufferMarket: (seeds, pdaConfig) =>
+            findBufferMarketPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          delegationRecordProbe: (seeds, pdaConfig) =>
-            findDelegationRecordProbePda(seeds, {
+          delegationRecordMarket: (seeds, pdaConfig) =>
+            findDelegationRecordMarketPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          delegationMetadataProbe: (seeds, pdaConfig) =>
-            findDelegationMetadataProbePda(seeds, {
+          delegationMetadataMarket: (seeds, pdaConfig) =>
+            findDelegationMetadataMarketPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          probe: (seeds, pdaConfig) =>
-            findProbePda(seeds, {
+          market: (seeds, pdaConfig) =>
+            findMarketPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          bufferGuest: (seeds, pdaConfig) =>
-            findBufferGuestPda(seeds, {
+          authority: (seeds, pdaConfig) =>
+            findAuthorityPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          delegationRecordGuest: (seeds, pdaConfig) =>
-            findDelegationRecordGuestPda(seeds, {
+          mint: (seeds, pdaConfig) =>
+            findMintPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),
-          delegationMetadataGuest: (seeds, pdaConfig) =>
-            findDelegationMetadataGuestPda(seeds, {
+          bufferPlayer: (seeds, pdaConfig) =>
+            findBufferPlayerPda(seeds, {
+              programAddress:
+                pdaConfig?.programAddress ?? config.programAddress,
+            }),
+          delegationRecordPlayer: (seeds, pdaConfig) =>
+            findDelegationRecordPlayerPda(seeds, {
+              programAddress:
+                pdaConfig?.programAddress ?? config.programAddress,
+            }),
+          delegationMetadataPlayer: (seeds, pdaConfig) =>
+            findDelegationMetadataPlayerPda(seeds, {
               programAddress:
                 pdaConfig?.programAddress ?? config.programAddress,
             }),

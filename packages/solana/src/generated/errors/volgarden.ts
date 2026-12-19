@@ -15,24 +15,184 @@ import {
 } from "@solana/kit";
 import { VOLGARDEN_PROGRAM_ADDRESS } from "../programs";
 
-/** InvalidSchedule: Invalid interval or crank state */
-export const VOLGARDEN_ERROR__INVALID_SCHEDULE = 0x1770; // 6000
-/** Pending: Randomness request still active */
-export const VOLGARDEN_ERROR__PENDING = 0x1771; // 6001
-/** UnexpectedCallback: Unexpected randomness callback */
-export const VOLGARDEN_ERROR__UNEXPECTED_CALLBACK = 0x1772; // 6002
+/** Overflow: Arithmetic overflow */
+export const VOLGARDEN_ERROR__OVERFLOW = 0x1771; // 6001
+/** InvalidRateWindow: Rate window must be between 1 and 1800 seconds */
+export const VOLGARDEN_ERROR__INVALID_RATE_WINDOW = 0x1772; // 6002
+/** InvalidStrikeMultiplier: Strike multiplier must be positive */
+export const VOLGARDEN_ERROR__INVALID_STRIKE_MULTIPLIER = 0x1773; // 6003
+/** InvalidFee: Fee must be below one million ppm */
+export const VOLGARDEN_ERROR__INVALID_FEE = 0x1774; // 6004
+/** InvalidSeedMax: Seed maximum is below the minimum pool seed */
+export const VOLGARDEN_ERROR__INVALID_SEED_MAX = 0x1775; // 6005
+/** InvalidSide: Side must be Storm (0) or Calm (1) */
+export const VOLGARDEN_ERROR__INVALID_SIDE = 0x1776; // 6006
+/** InvalidPhase: Unknown market phase */
+export const VOLGARDEN_ERROR__INVALID_PHASE = 0x1777; // 6007
+/** InvalidVoidFlag: Invalid season void flag */
+export const VOLGARDEN_ERROR__INVALID_VOID_FLAG = 0x1778; // 6008
+/** WarmingUp: The market needs more measured seconds */
+export const VOLGARDEN_ERROR__WARMING_UP = 0x1779; // 6009
+/** NoPrice: No valid price is available */
+export const VOLGARDEN_ERROR__NO_PRICE = 0x177a; // 6010
+/** StalePrice: The last price is stale */
+export const VOLGARDEN_ERROR__STALE_PRICE = 0x177b; // 6011
+/** SeedTooSmall: Treasury cannot fund the minimum seed */
+export const VOLGARDEN_ERROR__SEED_TOO_SMALL = 0x177c; // 6012
+/** SlotOccupied: Harvest the previous occupants of this result slot first */
+export const VOLGARDEN_ERROR__SLOT_OCCUPIED = 0x177d; // 6013
+/** TradingClosed: Trading is closed for this season */
+export const VOLGARDEN_ERROR__TRADING_CLOSED = 0x177e; // 6014
+/** ZeroAmount: Amount must be positive */
+export const VOLGARDEN_ERROR__ZERO_AMOUNT = 0x177f; // 6015
+/** TradeTooSmall: Trade is below the minimum size */
+export const VOLGARDEN_ERROR__TRADE_TOO_SMALL = 0x1780; // 6016
+/** InsufficientBalance: Insufficient player balance */
+export const VOLGARDEN_ERROR__INSUFFICIENT_BALANCE = 0x1781; // 6017
+/** InsufficientShares: Insufficient shares on this side */
+export const VOLGARDEN_ERROR__INSUFFICIENT_SHARES = 0x1782; // 6018
+/** Slippage: Output is below the requested minimum */
+export const VOLGARDEN_ERROR__SLIPPAGE = 0x1783; // 6019
+/** NoPosition: The player has no shares */
+export const VOLGARDEN_ERROR__NO_POSITION = 0x1784; // 6020
+/** WrongSeason: The season does not match */
+export const VOLGARDEN_ERROR__WRONG_SEASON = 0x1785; // 6021
+/** SeasonActive: An active position cannot be harvested or withdrawn */
+export const VOLGARDEN_ERROR__SEASON_ACTIVE = 0x1786; // 6022
+/** ResultMissing: Season result is missing */
+export const VOLGARDEN_ERROR__RESULT_MISSING = 0x1787; // 6023
+/** NoSeason: No season is active */
+export const VOLGARDEN_ERROR__NO_SEASON = 0x1788; // 6024
+/** BellTooEarly: The measurement period has not ended */
+export const VOLGARDEN_ERROR__BELL_TOO_EARLY = 0x1789; // 6025
+/** RetryTooEarly: Wait before requesting another bell */
+export const VOLGARDEN_ERROR__RETRY_TOO_EARLY = 0x178a; // 6026
+/** NotDrawing: The market is not awaiting randomness */
+export const VOLGARDEN_ERROR__NOT_DRAWING = 0x178b; // 6027
+/** BellNotExpired: The bell timeout has not elapsed */
+export const VOLGARDEN_ERROR__BELL_NOT_EXPIRED = 0x178c; // 6028
+/** BellExpired: The bell timed out and the season can be voided */
+export const VOLGARDEN_ERROR__BELL_EXPIRED = 0x178d; // 6029
+/** InvalidStrike: Strike must be positive */
+export const VOLGARDEN_ERROR__INVALID_STRIKE = 0x178e; // 6030
+/** InvalidPayout: Payout is outside the allowed range */
+export const VOLGARDEN_ERROR__INVALID_PAYOUT = 0x178f; // 6031
+/** InvalidReserves: Pool reserves are inconsistent with collateral */
+export const VOLGARDEN_ERROR__INVALID_RESERVES = 0x1790; // 6032
+/** InvalidPositionCount: Open position count is inconsistent */
+export const VOLGARDEN_ERROR__INVALID_POSITION_COUNT = 0x1791; // 6033
+/** InsufficientEscrow: Escrow cannot cover the payout */
+export const VOLGARDEN_ERROR__INSUFFICIENT_ESCROW = 0x1792; // 6034
+/** InvalidCheckpoint: Checkpoint is outside the season */
+export const VOLGARDEN_ERROR__INVALID_CHECKPOINT = 0x1793; // 6035
+/** FeeConsumesTrade: Fee consumes the entire trade */
+export const VOLGARDEN_ERROR__FEE_CONSUMES_TRADE = 0x1794; // 6036
+/** AlreadyInitialized: Market state has already been initialized */
+export const VOLGARDEN_ERROR__ALREADY_INITIALIZED = 0x1795; // 6037
+/** MarketBusy: This operation requires an idle market */
+export const VOLGARDEN_ERROR__MARKET_BUSY = 0x17d4; // 6100
+/** InvalidSchedule: The crank address or schedule state is invalid */
+export const VOLGARDEN_ERROR__INVALID_SCHEDULE = 0x17d5; // 6101
+/** CrankActive: The last tick was at most 100 slots ago */
+export const VOLGARDEN_ERROR__CRANK_ACTIVE = 0x17d6; // 6102
+/** VaultDestination: The destination must be different from the vault */
+export const VOLGARDEN_ERROR__VAULT_DESTINATION = 0x17d7; // 6103
+/** CommitLimit: This market has reached its limit of ten regular commits */
+export const VOLGARDEN_ERROR__COMMIT_LIMIT = 0x17d8; // 6104
+/** NotDelegated: Delegate the market before using the rollup */
+export const VOLGARDEN_ERROR__NOT_DELEGATED = 0x17d9; // 6105
 
 export type VolgardenError =
+  | typeof VOLGARDEN_ERROR__ALREADY_INITIALIZED
+  | typeof VOLGARDEN_ERROR__BELL_EXPIRED
+  | typeof VOLGARDEN_ERROR__BELL_NOT_EXPIRED
+  | typeof VOLGARDEN_ERROR__BELL_TOO_EARLY
+  | typeof VOLGARDEN_ERROR__COMMIT_LIMIT
+  | typeof VOLGARDEN_ERROR__CRANK_ACTIVE
+  | typeof VOLGARDEN_ERROR__FEE_CONSUMES_TRADE
+  | typeof VOLGARDEN_ERROR__INSUFFICIENT_BALANCE
+  | typeof VOLGARDEN_ERROR__INSUFFICIENT_ESCROW
+  | typeof VOLGARDEN_ERROR__INSUFFICIENT_SHARES
+  | typeof VOLGARDEN_ERROR__INVALID_CHECKPOINT
+  | typeof VOLGARDEN_ERROR__INVALID_FEE
+  | typeof VOLGARDEN_ERROR__INVALID_PAYOUT
+  | typeof VOLGARDEN_ERROR__INVALID_PHASE
+  | typeof VOLGARDEN_ERROR__INVALID_POSITION_COUNT
+  | typeof VOLGARDEN_ERROR__INVALID_RATE_WINDOW
+  | typeof VOLGARDEN_ERROR__INVALID_RESERVES
   | typeof VOLGARDEN_ERROR__INVALID_SCHEDULE
-  | typeof VOLGARDEN_ERROR__PENDING
-  | typeof VOLGARDEN_ERROR__UNEXPECTED_CALLBACK;
+  | typeof VOLGARDEN_ERROR__INVALID_SEED_MAX
+  | typeof VOLGARDEN_ERROR__INVALID_SIDE
+  | typeof VOLGARDEN_ERROR__INVALID_STRIKE
+  | typeof VOLGARDEN_ERROR__INVALID_STRIKE_MULTIPLIER
+  | typeof VOLGARDEN_ERROR__INVALID_VOID_FLAG
+  | typeof VOLGARDEN_ERROR__MARKET_BUSY
+  | typeof VOLGARDEN_ERROR__NO_POSITION
+  | typeof VOLGARDEN_ERROR__NO_PRICE
+  | typeof VOLGARDEN_ERROR__NO_SEASON
+  | typeof VOLGARDEN_ERROR__NOT_DELEGATED
+  | typeof VOLGARDEN_ERROR__NOT_DRAWING
+  | typeof VOLGARDEN_ERROR__OVERFLOW
+  | typeof VOLGARDEN_ERROR__RESULT_MISSING
+  | typeof VOLGARDEN_ERROR__RETRY_TOO_EARLY
+  | typeof VOLGARDEN_ERROR__SEASON_ACTIVE
+  | typeof VOLGARDEN_ERROR__SEED_TOO_SMALL
+  | typeof VOLGARDEN_ERROR__SLIPPAGE
+  | typeof VOLGARDEN_ERROR__SLOT_OCCUPIED
+  | typeof VOLGARDEN_ERROR__STALE_PRICE
+  | typeof VOLGARDEN_ERROR__TRADE_TOO_SMALL
+  | typeof VOLGARDEN_ERROR__TRADING_CLOSED
+  | typeof VOLGARDEN_ERROR__VAULT_DESTINATION
+  | typeof VOLGARDEN_ERROR__WARMING_UP
+  | typeof VOLGARDEN_ERROR__WRONG_SEASON
+  | typeof VOLGARDEN_ERROR__ZERO_AMOUNT;
 
 let volgardenErrorMessages: Record<VolgardenError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
   volgardenErrorMessages = {
-    [VOLGARDEN_ERROR__INVALID_SCHEDULE]: `Invalid interval or crank state`,
-    [VOLGARDEN_ERROR__PENDING]: `Randomness request still active`,
-    [VOLGARDEN_ERROR__UNEXPECTED_CALLBACK]: `Unexpected randomness callback`,
+    [VOLGARDEN_ERROR__ALREADY_INITIALIZED]: `Market state has already been initialized`,
+    [VOLGARDEN_ERROR__BELL_EXPIRED]: `The bell timed out and the season can be voided`,
+    [VOLGARDEN_ERROR__BELL_NOT_EXPIRED]: `The bell timeout has not elapsed`,
+    [VOLGARDEN_ERROR__BELL_TOO_EARLY]: `The measurement period has not ended`,
+    [VOLGARDEN_ERROR__COMMIT_LIMIT]: `This market has reached its limit of ten regular commits`,
+    [VOLGARDEN_ERROR__CRANK_ACTIVE]: `The last tick was at most 100 slots ago`,
+    [VOLGARDEN_ERROR__FEE_CONSUMES_TRADE]: `Fee consumes the entire trade`,
+    [VOLGARDEN_ERROR__INSUFFICIENT_BALANCE]: `Insufficient player balance`,
+    [VOLGARDEN_ERROR__INSUFFICIENT_ESCROW]: `Escrow cannot cover the payout`,
+    [VOLGARDEN_ERROR__INSUFFICIENT_SHARES]: `Insufficient shares on this side`,
+    [VOLGARDEN_ERROR__INVALID_CHECKPOINT]: `Checkpoint is outside the season`,
+    [VOLGARDEN_ERROR__INVALID_FEE]: `Fee must be below one million ppm`,
+    [VOLGARDEN_ERROR__INVALID_PAYOUT]: `Payout is outside the allowed range`,
+    [VOLGARDEN_ERROR__INVALID_PHASE]: `Unknown market phase`,
+    [VOLGARDEN_ERROR__INVALID_POSITION_COUNT]: `Open position count is inconsistent`,
+    [VOLGARDEN_ERROR__INVALID_RATE_WINDOW]: `Rate window must be between 1 and 1800 seconds`,
+    [VOLGARDEN_ERROR__INVALID_RESERVES]: `Pool reserves are inconsistent with collateral`,
+    [VOLGARDEN_ERROR__INVALID_SCHEDULE]: `The crank address or schedule state is invalid`,
+    [VOLGARDEN_ERROR__INVALID_SEED_MAX]: `Seed maximum is below the minimum pool seed`,
+    [VOLGARDEN_ERROR__INVALID_SIDE]: `Side must be Storm (0) or Calm (1)`,
+    [VOLGARDEN_ERROR__INVALID_STRIKE]: `Strike must be positive`,
+    [VOLGARDEN_ERROR__INVALID_STRIKE_MULTIPLIER]: `Strike multiplier must be positive`,
+    [VOLGARDEN_ERROR__INVALID_VOID_FLAG]: `Invalid season void flag`,
+    [VOLGARDEN_ERROR__MARKET_BUSY]: `This operation requires an idle market`,
+    [VOLGARDEN_ERROR__NO_POSITION]: `The player has no shares`,
+    [VOLGARDEN_ERROR__NO_PRICE]: `No valid price is available`,
+    [VOLGARDEN_ERROR__NO_SEASON]: `No season is active`,
+    [VOLGARDEN_ERROR__NOT_DELEGATED]: `Delegate the market before using the rollup`,
+    [VOLGARDEN_ERROR__NOT_DRAWING]: `The market is not awaiting randomness`,
+    [VOLGARDEN_ERROR__OVERFLOW]: `Arithmetic overflow`,
+    [VOLGARDEN_ERROR__RESULT_MISSING]: `Season result is missing`,
+    [VOLGARDEN_ERROR__RETRY_TOO_EARLY]: `Wait before requesting another bell`,
+    [VOLGARDEN_ERROR__SEASON_ACTIVE]: `An active position cannot be harvested or withdrawn`,
+    [VOLGARDEN_ERROR__SEED_TOO_SMALL]: `Treasury cannot fund the minimum seed`,
+    [VOLGARDEN_ERROR__SLIPPAGE]: `Output is below the requested minimum`,
+    [VOLGARDEN_ERROR__SLOT_OCCUPIED]: `Harvest the previous occupants of this result slot first`,
+    [VOLGARDEN_ERROR__STALE_PRICE]: `The last price is stale`,
+    [VOLGARDEN_ERROR__TRADE_TOO_SMALL]: `Trade is below the minimum size`,
+    [VOLGARDEN_ERROR__TRADING_CLOSED]: `Trading is closed for this season`,
+    [VOLGARDEN_ERROR__VAULT_DESTINATION]: `The destination must be different from the vault`,
+    [VOLGARDEN_ERROR__WARMING_UP]: `The market needs more measured seconds`,
+    [VOLGARDEN_ERROR__WRONG_SEASON]: `The season does not match`,
+    [VOLGARDEN_ERROR__ZERO_AMOUNT]: `Amount must be positive`,
   };
 }
 

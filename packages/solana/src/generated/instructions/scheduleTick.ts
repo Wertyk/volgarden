@@ -14,8 +14,6 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
-  getU64Decoder,
-  getU64Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -56,7 +54,7 @@ export function getScheduleTickDiscriminatorBytes(): ReadonlyUint8Array {
 export type ScheduleTickInstruction<
   TProgram extends string = typeof VOLGARDEN_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountProbe extends string | AccountMeta<string> = string,
+  TAccountMarket extends string | AccountMeta<string> = string,
   TAccountCrank extends string | AccountMeta<string> = string,
   TAccountVault extends string | AccountMeta<string> =
     "MagicVau1t999999999999999999999999999999999",
@@ -73,9 +71,9 @@ export type ScheduleTickInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountProbe extends string
-        ? WritableAccount<TAccountProbe>
-        : TAccountProbe,
+      TAccountMarket extends string
+        ? WritableAccount<TAccountMarket>
+        : TAccountMarket,
       TAccountCrank extends string
         ? WritableAccount<TAccountCrank>
         : TAccountCrank,
@@ -92,21 +90,13 @@ export type ScheduleTickInstruction<
     ]
   >;
 
-export type ScheduleTickInstructionData = {
-  discriminator: ReadonlyUint8Array;
-  intervalSlots: bigint;
-};
+export type ScheduleTickInstructionData = { discriminator: ReadonlyUint8Array };
 
-export type ScheduleTickInstructionDataArgs = {
-  intervalSlots: number | bigint;
-};
+export type ScheduleTickInstructionDataArgs = {};
 
 export function getScheduleTickInstructionDataEncoder(): FixedSizeEncoder<ScheduleTickInstructionDataArgs> {
   return transformEncoder(
-    getStructEncoder([
-      ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["intervalSlots", getU64Encoder()],
-    ]),
+    getStructEncoder([["discriminator", fixEncoderSize(getBytesEncoder(), 8)]]),
     (value) => ({ ...value, discriminator: SCHEDULE_TICK_DISCRIMINATOR }),
   );
 }
@@ -114,7 +104,6 @@ export function getScheduleTickInstructionDataEncoder(): FixedSizeEncoder<Schedu
 export function getScheduleTickInstructionDataDecoder(): FixedSizeDecoder<ScheduleTickInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["intervalSlots", getU64Decoder()],
   ]);
 }
 
@@ -130,7 +119,7 @@ export function getScheduleTickInstructionDataCodec(): FixedSizeCodec<
 
 export type ScheduleTickInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountProbe extends InstructionAccountInput = InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput = InstructionAccountInput,
   TAccountCrank extends InstructionAccountInput = InstructionAccountInput,
   TAccountVault extends InstructionAccountInput = InstructionAccountInput,
   TAccountMagicProgram extends InstructionAccountInput =
@@ -139,17 +128,16 @@ export type ScheduleTickInput<
     InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  probe: TAccountProbe;
+  market: TAccountMarket;
   crank: TAccountCrank;
   vault?: TAccountVault;
   magicProgram?: TAccountMagicProgram;
   hydraProgram?: TAccountHydraProgram;
-  intervalSlots: ScheduleTickInstructionDataArgs["intervalSlots"];
 };
 
 export function getScheduleTickInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountProbe extends InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput,
   TAccountCrank extends InstructionAccountInput,
   TAccountVault extends InstructionAccountInput,
   TAccountMagicProgram extends InstructionAccountInput,
@@ -158,7 +146,7 @@ export function getScheduleTickInstruction<
 >(
   input: ScheduleTickInput<
     TAccountAdmin,
-    TAccountProbe,
+    TAccountMarket,
     TAccountCrank,
     TAccountVault,
     TAccountMagicProgram,
@@ -174,8 +162,8 @@ export function getScheduleTickInstruction<
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountProbe,
-    InstructionAccountInputAddress<TAccountProbe>
+    TAccountMarket,
+    InstructionAccountInputAddress<TAccountMarket>
   >,
   ResolvedInstructionAccountMeta<
     TAccountCrank,
@@ -208,7 +196,7 @@ export function getScheduleTickInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    probe: { value: input.probe ?? null, isSigner: false, isWritable: true },
+    market: { value: input.market ?? null, isSigner: false, isWritable: true },
     crank: { value: input.crank ?? null, isSigner: false, isWritable: true },
     vault: { value: input.vault ?? null, isSigner: false, isWritable: true },
     magicProgram: {
@@ -227,9 +215,6 @@ export function getScheduleTickInstruction<
     ResolvedInstructionAccount
   >;
 
-  // Original args.
-  const args = { ...input };
-
   // Resolve default values.
   if (!accounts.vault.value) {
     accounts.vault.value =
@@ -247,15 +232,13 @@ export function getScheduleTickInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("probe", accounts.probe),
+      getAccountMeta("market", accounts.market),
       getAccountMeta("crank", accounts.crank),
       getAccountMeta("vault", accounts.vault),
       getAccountMeta("magicProgram", accounts.magicProgram),
       getAccountMeta("hydraProgram", accounts.hydraProgram),
     ],
-    data: getScheduleTickInstructionDataEncoder().encode(
-      args as ScheduleTickInstructionDataArgs,
-    ),
+    data: getScheduleTickInstructionDataEncoder().encode({}),
     programAddress,
   } as ScheduleTickInstruction<
     TProgramAddress,
@@ -264,8 +247,8 @@ export function getScheduleTickInstruction<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountProbe,
-      InstructionAccountInputAddress<TAccountProbe>
+      TAccountMarket,
+      InstructionAccountInputAddress<TAccountMarket>
     >,
     ResolvedInstructionAccountMeta<
       TAccountCrank,
@@ -293,7 +276,7 @@ export type ParsedScheduleTickInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     admin: TAccountMetas[0];
-    probe: TAccountMetas[1];
+    market: TAccountMetas[1];
     crank: TAccountMetas[2];
     vault: TAccountMetas[3];
     magicProgram: TAccountMetas[4];
@@ -329,7 +312,7 @@ export function parseScheduleTickInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      probe: getNextAccount(),
+      market: getNextAccount(),
       crank: getNextAccount(),
       vault: getNextAccount(),
       magicProgram: getNextAccount(),

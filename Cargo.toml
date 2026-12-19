@@ -1,5 +1,5 @@
 [workspace]
-members = ["programs/*", "crates/*"]
+members = ["programs/*", "crates/*", "tools/sim"]
 resolver = "2"
 
 [profile.release]

@@ -52,7 +52,7 @@ export function getCancelTickDiscriminatorBytes(): ReadonlyUint8Array {
 export type CancelTickInstruction<
   TProgram extends string = typeof VOLGARDEN_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountProbe extends string | AccountMeta<string> = string,
+  TAccountMarket extends string | AccountMeta<string> = string,
   TAccountCrank extends string | AccountMeta<string> = string,
   TAccountVault extends string | AccountMeta<string> =
     "MagicVau1t999999999999999999999999999999999",
@@ -69,9 +69,9 @@ export type CancelTickInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountProbe extends string
-        ? WritableAccount<TAccountProbe>
-        : TAccountProbe,
+      TAccountMarket extends string
+        ? WritableAccount<TAccountMarket>
+        : TAccountMarket,
       TAccountCrank extends string
         ? WritableAccount<TAccountCrank>
         : TAccountCrank,
@@ -117,7 +117,7 @@ export function getCancelTickInstructionDataCodec(): FixedSizeCodec<
 
 export type CancelTickInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountProbe extends InstructionAccountInput = InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput = InstructionAccountInput,
   TAccountCrank extends InstructionAccountInput = InstructionAccountInput,
   TAccountVault extends InstructionAccountInput = InstructionAccountInput,
   TAccountMagicProgram extends InstructionAccountInput =
@@ -126,7 +126,7 @@ export type CancelTickInput<
     InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  probe: TAccountProbe;
+  market: TAccountMarket;
   crank: TAccountCrank;
   vault?: TAccountVault;
   magicProgram?: TAccountMagicProgram;
@@ -135,7 +135,7 @@ export type CancelTickInput<
 
 export function getCancelTickInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountProbe extends InstructionAccountInput,
+  TAccountMarket extends InstructionAccountInput,
   TAccountCrank extends InstructionAccountInput,
   TAccountVault extends InstructionAccountInput,
   TAccountMagicProgram extends InstructionAccountInput,
@@ -144,7 +144,7 @@ export function getCancelTickInstruction<
 >(
   input: CancelTickInput<
     TAccountAdmin,
-    TAccountProbe,
+    TAccountMarket,
     TAccountCrank,
     TAccountVault,
     TAccountMagicProgram,
@@ -160,8 +160,8 @@ export function getCancelTickInstruction<
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountProbe,
-    InstructionAccountInputAddress<TAccountProbe>
+    TAccountMarket,
+    InstructionAccountInputAddress<TAccountMarket>
   >,
   ResolvedInstructionAccountMeta<
     TAccountCrank,
@@ -194,7 +194,7 @@ export function getCancelTickInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    probe: { value: input.probe ?? null, isSigner: false, isWritable: true },
+    market: { value: input.market ?? null, isSigner: false, isWritable: true },
     crank: { value: input.crank ?? null, isSigner: false, isWritable: true },
     vault: { value: input.vault ?? null, isSigner: false, isWritable: true },
     magicProgram: {
@@ -230,7 +230,7 @@ export function getCancelTickInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("probe", accounts.probe),
+      getAccountMeta("market", accounts.market),
       getAccountMeta("crank", accounts.crank),
       getAccountMeta("vault", accounts.vault),
       getAccountMeta("magicProgram", accounts.magicProgram),
@@ -245,8 +245,8 @@ export function getCancelTickInstruction<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountProbe,
-      InstructionAccountInputAddress<TAccountProbe>
+      TAccountMarket,
+      InstructionAccountInputAddress<TAccountMarket>
     >,
     ResolvedInstructionAccountMeta<
       TAccountCrank,
@@ -274,7 +274,7 @@ export type ParsedCancelTickInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     admin: TAccountMetas[0];
-    probe: TAccountMetas[1];
+    market: TAccountMetas[1];
     crank: TAccountMetas[2];
     vault: TAccountMetas[3];
     magicProgram: TAccountMetas[4];
@@ -310,7 +310,7 @@ export function parseCancelTickInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      probe: getNextAccount(),
+      market: getNextAccount(),
       crank: getNextAccount(),
       vault: getNextAccount(),
       magicProgram: getNextAccount(),
