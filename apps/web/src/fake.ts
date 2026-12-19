@@ -1,6 +1,7 @@
 // Dynamically imported only by the Vite development entry and tests.
 import {
   type CashState,
+  ChainTime,
   type GameActions,
   GameError,
   Leaderboard,
@@ -96,7 +97,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function fakeSession(mode: string): Session {
   if (mode === "unavailable") throw new Notice("Devnet unavailable");
   const reading =
-    mode === "storm" ? makeSamples(2.7) : mode === "still" ? makeSamples(0.22) : sample;
+    mode === "storm" || mode === "bell"
+      ? makeSamples(2.7)
+      : mode === "still"
+        ? makeSamples(0.22)
+        : sample;
   let index =
     mode === "locked"
       ? 954
@@ -109,7 +114,42 @@ export function fakeSession(mode: string): Session {
   let player = emptyPlayer("practicePlayer");
   let where: "rollup" | "base" | "missing" = "missing";
   let saved: CashState | undefined;
+  // Only this scenario survives reloads. Keep the simulated account and the
+  // journal separately so a lost response still leaves the real debit to check.
+  const storage = mode === "cash" ? sessionStorage : undefined;
+  const restore = (name: string) =>
+    JSON.parse(storage?.getItem(name) ?? "null", (_, v) =>
+      v && typeof v.integer === "string" ? BigInt(v.integer) : v,
+    );
+  const persist = (name: string, value: unknown) =>
+    storage?.setItem(
+      name,
+      JSON.stringify(value, (_, v) => (typeof v === "bigint" ? { integer: v.toString() } : v)),
+    );
+  const account = restore("practice:account");
+  if (account) ({ where, player } = account);
+  saved = restore("practice:cash") ?? undefined;
+  const saveAccount = () => persist("practice:account", { where, player });
   let pool: Partial<MarketView> = {};
+  if (mode === "bell") {
+    // Arrive just before the close with a position bought earlier in the season.
+    index = 1180;
+    season = 4n;
+    where = "rollup";
+    const earlier = { ...reading(577), seasonId: season };
+    const invested = 50n * SHARE;
+    const buy = quoteBuy(earlier, player, earlier.lastAt, "storm", invested);
+    if (!buy.ok) throw Error(buy.error);
+    const { stormReserve, calmReserve, collateral } = buy;
+    pool = { stormReserve, calmReserve, collateral };
+    player = {
+      ...player,
+      seasonId: season,
+      storm: buy.out,
+      invested,
+      balance: player.balance - invested,
+    };
+  }
   let slot = 0n;
   let backgroundTicks = 0n;
   const garden = bots.map(({ owner }, i) => {
@@ -133,8 +173,10 @@ export function fakeSession(mode: string): Session {
         calmReserve: 0n,
         meter: { ...m.meter, measuredSeconds: mode === "warm" ? 103 : 600 },
       };
-    if (mode === "drawing" || (index >= 1200 && index < 1215)) m.phase = "drawing";
-    if (mode === "result" || mode === "void" || index >= 1215) {
+    const request = mode === "bell" ? 1204 : 1200;
+    const callback = mode === "bell" ? 1225 : 1215;
+    if (mode === "drawing" || (index >= request && index < callback)) m.phase = "drawing";
+    if (mode === "result" || mode === "void" || index >= callback) {
       if (mode === "void") m.coveredSeconds = 42;
       const result = settlement(m, 16n);
       const { voidReason } = result;
@@ -187,7 +229,7 @@ export function fakeSession(mode: string): Session {
         if (!["warm", "idle", "result", "void", "drawing"].includes(mode)) {
           index++;
           if (index > 1200) backgroundTicks++;
-          if (index >= 1260) openSeason(season + 1n);
+          if (index >= (mode === "bell" ? 1325 : 1260)) openSeason(season + 1n);
           if (index % 40 === 0 && index < 900) {
             const b = garden[(index / 40) % garden.length];
             b[b.storm ? "storm" : "calm"] += 6n * SHARE;
@@ -202,7 +244,10 @@ export function fakeSession(mode: string): Session {
     },
   };
   const store: PlayerStore = {
-    locate: async () => (where === "missing" ? { where } : { where, player }),
+    locate: async () => {
+      if (storage && (saved?.stage === "harvest" || saved?.stage === "waiting")) await sleep(1500);
+      return where === "missing" ? { where } : { where, player };
+    },
     tradeState: async () => ({ market: market(), player }),
     openPositions: async () => [...garden, player].filter(hasPosition).map((p) => ({ ...p })),
     leaderboard: async () => [...garden, ...(where === "missing" ? [] : [player])],
@@ -210,7 +255,21 @@ export function fakeSession(mode: string): Session {
   const trade =
     (buy: boolean): GameActions["buy"] =>
     async (_, side, amount, minOut) => {
-      if (mode === "refused") throw new GameError("Slippage");
+      if (mode === "refused") {
+        // A bot trades first. The same quote check as in a normal trade
+        // decides whether the player's submitted minimum still holds.
+        const m = market();
+        const bot = garden.find((p) => p[side] > 0n);
+        if (!bot) throw Error("Missing practice bot");
+        const order = quoteBuy(m, bot, m.lastAt, side, bot.balance);
+        if (!order.ok) throw Error(order.error);
+        const { stormReserve, calmReserve, collateral } = order;
+        pool = { stormReserve, calmReserve, collateral };
+        bot[side] += order.out;
+        bot.invested += bot.balance;
+        bot.balance = 0n;
+        mode = "live";
+      }
       const m = market();
       const q = (buy ? quoteBuy : quoteSell)(m, player, m.lastAt, side, amount, minOut);
       if (!q.ok) throw new GameError(q.error);
@@ -226,27 +285,37 @@ export function fakeSession(mode: string): Session {
         proceeds: player.proceeds + (buy ? 0n : out),
         invested: player.invested + (buy ? amount : 0n),
       };
+      saveAccount();
       return { signature: "practiceTrade", out, fee, seasonId };
     };
   const actions: GameActions = {
     async join() {
       await sleep(120);
-      if (mode === "limit") throw new Notice("Join limit reached. Try again in 60 seconds.");
-      if (mode === "sponsor") throw new Notice("The sponsor is out of SOL. Try again later.");
+      if (mode === "limit")
+        throw new GameError("limit", "Join limit reached. Try again in 60 seconds.");
+      if (mode === "sponsor")
+        throw new GameError("sponsor", "The sponsor is out of SOL. Try again later.");
       where = "rollup";
+      saveAccount();
     },
     async rejoin() {
+      if (storage) await sleep(1500);
       where = "rollup";
+      saveAccount();
     },
     buy: trade(true),
     sell: trade(false),
     async exit(_, save) {
       await save({ signature: "practiceExit", lastValidBlockHeight: 20n });
       where = "base";
+      saveAccount();
+      if (storage) await sleep(1500);
     },
     async withdraw(_owner, _dest, amount, save) {
       await save({ signature: "practicePayment", lastValidBlockHeight: 20n });
       player = { ...player, balance: player.balance - amount };
+      saveAccount();
+      if (storage) await sleep(1500);
     },
     async status() {
       return "confirmed";
@@ -259,6 +328,8 @@ export function fakeSession(mode: string): Session {
   };
   const game = { store, actions, clock: { nowMs: () => Number(market().lastAt) * 1000, sleep } };
   return {
+    time: new ChainTime(),
+    clock: game.clock,
     mode: mode === "recorded" ? "recorded" : "practice",
     feed,
     program: "practice",
@@ -276,6 +347,7 @@ export function fakeSession(mode: string): Session {
               load: () => saved,
               save: (state) => {
                 saved = state;
+                persist("practice:cash", saved);
               },
             },
           }

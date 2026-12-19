@@ -1,32 +1,35 @@
-import { type Leaderboard, refusalMessage } from "@volgarden/application";
+import { type Leaderboard, refusalMessage, retryRead } from "@volgarden/application";
 import { hasPosition, type MarketView, SHARE } from "@volgarden/domain";
 import { useEffect, useRef, useState } from "react";
 import { type Account, stages } from "./account";
 import { SideIcon } from "./etchings";
+import { explorer } from "./instruments";
 import { amountOf, card, format, holding, names, plate, sides, signed } from "./model";
-import type { Session } from "./session";
+import type { Device, Session, WithdrawalState } from "./session";
 
 export function Trade({
   m,
+  now,
   account,
   disabled,
   hint,
   useHint,
 }: {
   m?: MarketView;
+  now?: bigint;
   account: Account;
   disabled: boolean;
   hint: boolean;
   useHint: () => void;
 }) {
   const [amount, setAmount] = useState<number | "Max">(10);
-  const { player, ready, pending, busy, trade } = account;
-  const vm = m && plate(m);
+  const { player, ready, pending, busy, trade, receipt } = account;
+  const vm = m && plate(m, now);
   const stake = amount === "Max" ? (player?.balance ?? 1000n * SHARE) : BigInt(amount) * SHARE;
   const block = disabled || !vm?.canTrade || !!busy || pending;
-  const orders = sides.map((side) => ({ side, quote: m && card(m, player, side, stake) }));
+  const orders = sides.map((side) => ({ side, quote: m && card(m, player, side, stake, now) }));
   const unavailable = orders.find((order) => order.quote?.reason)?.quote?.reason;
-  const position = m && player && hasPosition(player) ? holding(m, player) : null;
+  const position = m && player && hasPosition(player) ? holding(m, player, now) : null;
   return (
     <section className="trade" aria-label="Trade DEW">
       {vm && !vm.canTrade ? (
@@ -66,7 +69,8 @@ export function Trade({
             disabled={block || !ready || !!quote?.reason}
             onClick={() => {
               useHint();
-              if (vm) void trade({ kind: "buy", amount: stake, side }, vm.season);
+              if (vm && quote)
+                void trade({ kind: "buy", amount: stake, side }, vm.season, quote.out);
             }}
           >
             <SideIcon storm={side === "storm"} />
@@ -80,14 +84,14 @@ export function Trade({
                   "Trading paused"
                 ) : vm.phase === "idle" && vm.result ? (
                   <>
-                    Your next buy opens season {vm.season.toString()}
+                    Opens season {vm.season.toString()}
                     {quote && !quote.reason && (
-                      <span className="nextQuote"> Pays up to {format(quote.out)} DEW</span>
+                      <span className="nextQuote"> pays up to {format(quote.out)}&nbsp;DEW</span>
                     )}
                   </>
                 ) : quote && !quote.reason ? (
                   <>
-                    Pays up to {format(quote.out)} DEW
+                    Pays up to {format(quote.out)}&nbsp;DEW
                     {quote.atBell !== null && <span> {format(quote.atBell)} if it ended now</span>}
                   </>
                 ) : (
@@ -104,21 +108,23 @@ export function Trade({
       {position && vm && (
         <div className="holding">
           <b>
-            {position.settled ? "Payout" : "Your position"} · {format(position.value)} DEW
+            {position.settled ? "Payout" : "Your position"} · {format(position.value)}&nbsp;DEW
           </b>
           <span>P&amp;L {signed(position.profit)}</span>
           {position.sells.map(({ side, quote, shares }) => (
             <div key={side}>
-              {format(shares)} {names[side]}
+              {format(shares)}&nbsp;{names[side]}
               {vm.phase === "trading" &&
                 !position.settled &&
                 (quote.ok ? (
                   <button
                     type="button"
                     disabled={block}
-                    onClick={() => trade({ kind: "sell", side, amount: shares }, vm.season)}
+                    onClick={() =>
+                      trade({ kind: "sell", side, amount: shares }, vm.season, quote.out)
+                    }
                   >
-                    Sell · {format(quote.out)} DEW
+                    Sell · {format(quote.out)}&nbsp;DEW
                   </button>
                 ) : (
                   refusalMessage(quote.error)
@@ -128,18 +134,24 @@ export function Trade({
         </div>
       )}
       <div className="tradeNote" aria-live="polite">
-        {account.error ? (
+        {pending ? (
+          account.error ? (
+            <a href="#cash">
+              {account.retrying ? "Checking withdrawal" : "Withdrawal needs attention"} ↓
+            </a>
+          ) : (
+            busy || "Checking withdrawal…"
+          )
+        ) : account.error ? (
           <span role="alert">{account.error}</span>
         ) : (
           busy ||
-          account.receipt ||
+          (receipt && receipt.seasonId === vm?.season && receipt.text) ||
           (!block && unavailable) ||
-          (pending ? (
-            "Resume your withdrawal below to trade again."
-          ) : !ready && !disabled ? (
+          (!ready && !disabled ? (
             <>
               <button type="button" onClick={account.play}>
-                Play for 1,000 DEW
+                Play for 1,000&nbsp;DEW
               </button>
               . No wallet needed. Your key lives in this browser only.
             </>
@@ -158,83 +170,195 @@ export function Trade({
   );
 }
 
+function CashDetails({ cash, sent }: { cash: WithdrawalState; sent: boolean }) {
+  const { amount, destination } = cash;
+  return (
+    <>
+      {format(amount, amount % 10000n ? 6 : 2)}&nbsp;DEW {sent && "sent "}to{" "}
+      <a
+        className="destination"
+        href={explorer(destination)}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={destination}
+        title={destination}
+      >
+        {destination.slice(0, 4)}…{destination.slice(-3)}
+      </a>
+    </>
+  );
+}
+
+function Payment({ cash, device }: { cash: WithdrawalState; device: Device }) {
+  const [signature, setSignature] = useState(
+    cash.payment?.startsWith("sponsored:") ? undefined : cash.payment,
+  );
+  useEffect(() => {
+    const { findPayment } = device;
+    if (signature || !findPayment) return;
+    let cancelled = false;
+    void retryRead(device.game.clock, () => findPayment(cash))
+      .then((value) => {
+        if (!cancelled) setSignature(value);
+      })
+      .catch(() => {
+        // A receipt lookup must never interrupt the return or resend funds.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [device, cash, signature]);
+  return (
+    <p className="payment" role="status">
+      <CashDetails cash={cash} sent />{" "}
+      {signature && (
+        <a
+          href={`https://explorer.solana.com/tx/${encodeURIComponent(signature)}?cluster=devnet`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Transaction ↗
+        </a>
+      )}
+    </p>
+  );
+}
+
 export function Withdrawal({ account, disabled }: { account: Account; disabled: boolean }) {
   const { player, device, withdraw, pending, cash, busy } = account;
   const section = useRef<HTMLDetailsElement>(null);
+  const [draft, setDraft] = useState<WithdrawalState>();
+  const canCancel = account.refusal && cash && !cash.pending && cash.stage !== "rejoin";
+  async function backToGarden() {
+    const returned = pending && cash ? await withdraw(cash, true) : await account.play();
+    if (returned && section.current) {
+      section.current.open = false;
+      document.querySelector(".trade")?.scrollIntoView?.({ block: "center" });
+    }
+  }
   useEffect(() => {
     if (section.current && pending) section.current.open = true;
   }, [pending]);
   const blocked = player && hasPosition(player);
   return (
-    <details id="cash" ref={section}>
-      <summary>Take your DEW home</summary>
-      <p>
-        Collect payouts, exit the rollup, send test DEW to Solana devnet, then rejoin. This browser
-        saves each step so you can resume here.
-      </p>
-      {cash && (
-        <p className="cashStatus">
-          {pending ? (
-            <>
+    <>
+      {cash && device && !cash.cancelled && (cash.stage === "rejoin" || cash.stage === "done") && (
+        <Payment key={cash.id} cash={cash} device={device} />
+      )}
+      <details id="cash" ref={section}>
+        <summary>Take your DEW home</summary>
+        {pending && cash ? (
+          <>
+            <p className="cashStatus" role="status">
               Step {Object.keys(stages).indexOf(cash.stage) + 1} of 5 · {stages[cash.stage]}
-              <br />
-              {format(cash.amount, 6)} DEW to {cash.destination}
-            </>
-          ) : (
-            <>
-              {format(cash.amount, cash.amount % 10000n ? 6 : 2)} DEW sent to {cash.destination}.
-            </>
-          )}
-        </p>
-      )}
-      {pending && cash ? (
-        <button
-          className="primary"
-          type="button"
-          disabled={!!busy || disabled}
-          onClick={() => withdraw(cash)}
-        >
-          {busy || "Resume withdrawal"}
-        </button>
-      ) : !device || !player ? (
-        <p>Press Play to join first.</p>
-      ) : blocked ? (
-        <p>Sell your shares or wait for settlement first.</p>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const fields = new FormData(event.currentTarget);
-            void withdraw({
-              id: crypto.randomUUID(),
-              owner: device.owner,
-              destination: String(fields.get("destination")).trim(),
-              amount: amountOf(String(fields.get("amount"))),
-              rejoin: true,
-            });
-          }}
-        >
-          <label>
-            Solana address
-            <input name="destination" required autoComplete="off" spellCheck={false} />
-          </label>
-          <label>
-            DEW amount
-            <input
-              name="amount"
-              required
-              inputMode="decimal"
-              placeholder={`Available ${format(player.balance, 6)}`}
-            />
-          </label>
-          <p>Check the destination. A confirmed transfer cannot be undone.</p>
-          <button type="submit" className="primary" disabled={!!busy || disabled}>
-            Send DEW
-          </button>
-        </form>
-      )}
-      {account.error && device && <p>{account.error}</p>}
-    </details>
+              {cash.stage !== "rejoin" && (
+                <>
+                  <br />
+                  <CashDetails cash={cash} sent={false} />
+                </>
+              )}
+            </p>
+            {account.error && !busy && (
+              <>
+                <p role="alert">{account.error}</p>
+                {!account.retrying && (
+                  <div className="cashActions">
+                    {canCancel ? (
+                      <>
+                        <button
+                          className="primary"
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            setDraft(cash);
+                            void withdraw(cash, true);
+                          }}
+                        >
+                          {account.refusal === "destination" ? "Change address" : "Edit withdrawal"}
+                        </button>
+                        <button type="button" disabled={disabled} onClick={backToGarden}>
+                          Back to the garden
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="primary"
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => withdraw(cash)}
+                      >
+                        {cash.stage === "rejoin" ? "Retry return" : "Retry withdrawal"}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        ) : cash?.cancelled && !player ? (
+          <>
+            <p>Withdrawal cancelled. No DEW was sent.</p>
+            <button
+              type="button"
+              className="primary"
+              disabled={disabled || !!busy || account.retrying}
+              onClick={backToGarden}
+            >
+              Back to the garden
+            </button>
+          </>
+        ) : !device || !player ? (
+          <p>Press Play to join first.</p>
+        ) : blocked ? (
+          <p>Sell your shares or wait for settlement first.</p>
+        ) : (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              setDraft(undefined);
+              void withdraw({
+                id: crypto.randomUUID(),
+                owner: device.owner,
+                destination: String(fields.get("destination")).trim(),
+                amount: amountOf(String(fields.get("amount"))),
+                rejoin: true,
+              });
+            }}
+          >
+            <p>
+              Collect payouts, exit the rollup, send test DEW to Solana devnet, then rejoin. This
+              browser saves each step and continues automatically after a reload.
+            </p>
+            <label>
+              Solana address
+              <input
+                name="destination"
+                defaultValue={draft?.destination}
+                required
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <label>
+              DEW amount
+              <input
+                name="amount"
+                defaultValue={draft ? format(draft.amount, 6).replaceAll(",", "") : undefined}
+                required
+                inputMode="decimal"
+                placeholder={`Available ${format(player.balance, 6)}`}
+              />
+            </label>
+            <p>Check the destination. A confirmed transfer cannot be undone.</p>
+            <button type="submit" className="primary" disabled={!!busy || disabled}>
+              Send DEW
+            </button>
+          </form>
+        )}
+        {!pending && account.error && device && <p>{account.error}</p>}
+      </details>
+    </>
   );
 }
 
@@ -259,11 +383,12 @@ export function Rankings({
     if (!open || !session?.ranks) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    const ranks = session.ranks;
+    const { clock, ranks } = session;
     async function load() {
       try {
-        if (latest.current) {
-          const list = await ranks.run(latest.current);
+        const market = latest.current;
+        if (market) {
+          const list = await retryRead(clock, () => ranks.run(market));
           if (!stopped) {
             setRows(list);
             setFailed(false);

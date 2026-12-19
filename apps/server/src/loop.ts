@@ -1,4 +1,5 @@
 import type { MarketFeed, Snapshot } from "@volgarden/application";
+import { max } from "@volgarden/domain";
 import { failure, type Log } from "./log";
 
 export class MarketLoop {
@@ -71,7 +72,7 @@ export class MarketLoop {
     return {
       crankAgeSeconds: tick ? Math.max(0, Math.floor(Date.now() / 1000) - Number(tick)) : null,
       crankAgeSlots: snapshot?.market.lastTickSlot
-        ? String(snapshot.slot - snapshot.market.lastTickSlot)
+        ? String(max(0n, snapshot.slot - snapshot.market.lastTickSlot))
         : null,
     };
   }

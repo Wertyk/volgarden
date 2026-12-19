@@ -6,9 +6,17 @@ import {
   signature,
   type TransactionPartialSigner,
 } from "@solana/kit";
-import { type BeforeSend, GameError, type Pending, type TxStatus } from "@volgarden/application";
+import {
+  type BeforeSend,
+  GameError,
+  type Pending,
+  retryRead,
+  type TxStatus,
+  waitFor,
+} from "@volgarden/application";
 import type { GardenRpc } from "./config";
 import { programError } from "./events";
+import { readRpc, systemClock } from "./runtime";
 import { signInstructions } from "./transactions";
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -29,10 +37,13 @@ export class TransactionSender {
   warm() {
     const now = Date.now();
     if (this.cache && now < this.cache.until) return this.cache.value;
-    const value = this.rpc
-      .getLatestBlockhash({ commitment: "confirmed" })
-      .send({ abortSignal: AbortSignal.timeout(this.timeoutMs) })
-      .then((r) => r.value);
+    const value = retryRead(systemClock, () =>
+      readRpc(
+        (abortSignal) =>
+          this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send({ abortSignal }),
+        this.timeoutMs,
+      ),
+    ).then((r) => r.value);
     this.cache = { until: now + 15000, value };
     void value.catch(() => {
       if (this.cache?.value === value) this.cache = undefined;
@@ -67,17 +78,21 @@ export class TransactionSender {
       .send({ abortSignal: signal });
     return status;
   }
-  async status(tx: Pending): Promise<TxStatus> {
-    const signal = AbortSignal.timeout(this.timeoutMs);
-    const result = await this.check(tx.signature, signal);
-    if (result) {
-      if (result.confirmationStatus === "processed") return "pending";
-      return result.err ? "failed" : "confirmed";
-    }
-    const height = await this.rpc
-      .getBlockHeight({ commitment: "finalized" })
-      .send({ abortSignal: signal });
-    return height > tx.lastValidBlockHeight ? "expired" : "pending";
+  status(tx: Pending, remainingMs = this.timeoutMs): Promise<TxStatus> {
+    return readRpc<TxStatus>(
+      async (signal) => {
+        const result = await this.check(tx.signature, signal);
+        if (result) {
+          if (result.confirmationStatus === "processed") return "pending";
+          return result.err ? "failed" : "confirmed";
+        }
+        const height = await this.rpc
+          .getBlockHeight({ commitment: "finalized" })
+          .send({ abortSignal: signal });
+        return height > tx.lastValidBlockHeight ? "expired" : "pending";
+      },
+      Math.min(remainingMs, this.timeoutMs),
+    );
   }
   async send(
     payer: TransactionPartialSigner,
@@ -115,17 +130,21 @@ export class TransactionSender {
           })
           .send({ abortSignal: signal });
         if (sent !== id) throw Error("Signature mismatch");
-        while (Date.now() < deadline) {
-          const result = await this.check(id, signal);
-          if (result?.err) failure(result.err);
-          if (
-            result?.confirmationStatus === "confirmed" ||
-            result?.confirmationStatus === "finalized"
-          )
-            return id;
-          await pause(this.layer === "base" ? 350 : 75);
-        }
-        throw Error("Transaction timed out");
+        const status = await waitFor(
+          systemClock,
+          async (remaining) => {
+            const result = await readRpc((signal) => this.check(id, signal), remaining);
+            if (
+              result?.err ||
+              result?.confirmationStatus === "confirmed" ||
+              result?.confirmationStatus === "finalized"
+            )
+              return result;
+          },
+          { deadline, interval: this.layer === "base" ? 350 : 75 },
+        );
+        if (status.err) failure(status.err);
+        return id;
       }
     } catch (err) {
       if (err instanceof GameError) throw err;
@@ -137,19 +156,26 @@ export class TransactionSender {
     }
   }
   async logs(id: string) {
-    const signal = AbortSignal.timeout(this.timeoutMs);
-    while (!signal.aborted) {
-      const tx = await this.rpc
-        .getTransaction(signature(id), {
-          commitment: "confirmed",
-          encoding: "json",
-          maxSupportedTransactionVersion: 1,
-        })
-        .send({ abortSignal: signal });
-      if (tx?.meta?.err) failure(tx.meta.err);
-      if (tx?.meta?.logMessages) return tx.meta.logMessages;
-      await pause(100);
-    }
-    throw Error("Confirmed transaction logs unavailable");
+    const meta = await waitFor(
+      systemClock,
+      async (remaining) => {
+        const tx = await readRpc(
+          (abortSignal) =>
+            this.rpc
+              .getTransaction(signature(id), {
+                commitment: "confirmed",
+                encoding: "json",
+                maxSupportedTransactionVersion: 1,
+              })
+              .send({ abortSignal }),
+          remaining,
+        );
+        if (tx?.meta?.err || tx?.meta?.logMessages) return tx.meta;
+      },
+      { deadline: Date.now() + this.timeoutMs, interval: 100 },
+    );
+    if (meta.err) failure(meta.err);
+    if (!meta.logMessages) throw Error("Confirmed transaction logs unavailable");
+    return meta.logMessages;
   }
 }

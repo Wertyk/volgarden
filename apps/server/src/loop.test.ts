@@ -253,6 +253,30 @@ it("settles 200 seasons with random RPC failures before and after mutations, res
   expect(c.payments.size).toBe(400);
   expect(new Set(c.payments.values())).toEqual(new Set([1]));
 });
+it("clamps crank age to zero when the tick is newer than the slot read", async () => {
+  const c = chain();
+  const { slot } = c.snapshot();
+  c.set({ lastTickSlot: slot + 1n });
+  let push: (snapshot: Snapshot) => void = () => {};
+  const feed: MarketFeed = {
+    snapshot: async () => c.snapshot(),
+    subscribe: (fn) => {
+      push = fn;
+      return () => {};
+    },
+  };
+  const loop = new MarketLoop(feed, async () => {}, c.log);
+  try {
+    expect(loop.crankHealth().crankAgeSlots).toBeNull();
+    loop.start();
+    push(c.snapshot());
+    expect(loop.crankHealth().crankAgeSlots).toBe("0");
+    push({ ...c.snapshot(), slot: slot + 4n });
+    expect(loop.crankHealth().crankAgeSlots).toBe("3");
+  } finally {
+    await loop.stop();
+  }
+});
 it("recovers from subscription silence, ignores late reads and drains a SIGTERM during an action in under 5s", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(101000);

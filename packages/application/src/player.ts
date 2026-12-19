@@ -10,14 +10,44 @@ import {
 } from "@volgarden/domain";
 import { ChainTime, type Clock, type Game, GameError, type Pending } from "./ports";
 
-async function waitFor<T>(clock: Clock, read: () => Promise<T | undefined>): Promise<T> {
-  const deadline = clock.nowMs() + 60000;
-  do {
-    const value = await read();
-    if (value !== undefined) return value;
-    await clock.sleep(500);
-  } while (clock.nowMs() < deadline);
-  throw Error("Confirmation timed out. Resume to check again.");
+// Only retry reads. A send can succeed even when its reply is lost.
+export async function retryRead<T>(clock: Clock, read: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      // Respect a retry time already supplied by the service.
+      if (
+        error instanceof GameError ||
+        (error instanceof Error && "retryAt" in error) ||
+        attempt === 2
+      )
+        throw error;
+      await clock.sleep(250);
+    }
+  }
+}
+
+export async function waitFor<T>(
+  clock: Clock,
+  read: (remainingMs: number) => Promise<T | undefined>,
+  { deadline = clock.nowMs() + 60000, interval = 500 } = {},
+): Promise<T> {
+  let lastFailure: unknown;
+  for (;;) {
+    const budget = deadline - clock.nowMs();
+    if (budget <= 0) break;
+    try {
+      const value = await read(budget);
+      if (value !== undefined && clock.nowMs() <= deadline) return value;
+    } catch (error) {
+      if (error instanceof GameError) throw error;
+      lastFailure = error;
+    }
+    const remaining = deadline - clock.nowMs();
+    if (remaining > 0) await clock.sleep(Math.min(interval, remaining));
+  }
+  throw lastFailure ?? Error("Confirmation timed out. Resume to check again.");
 }
 
 export type JoinStep = "checking" | "joining" | "rejoining" | "waiting" | "ready";
@@ -34,7 +64,7 @@ export class JoinGame {
   private async join(owner: string, progress: (step: JoinStep) => void) {
     const { store, actions, clock } = this.game;
     progress("checking");
-    const location = await store.locate(owner);
+    const location = await retryRead(clock, () => store.locate(owner));
     if (location.where === "missing") {
       progress("joining");
       await actions.join(owner);
@@ -46,8 +76,8 @@ export class JoinGame {
     const player =
       location.where === "rollup"
         ? location.player
-        : await waitFor(clock, async () => {
-            const p = await store.locate(owner);
+        : await waitFor(clock, async (remaining) => {
+            const p = await store.locate(owner, remaining);
             return p.where === "rollup" ? p.player : undefined;
           });
     progress("ready");
@@ -103,7 +133,7 @@ export class PlaceTrade {
     const { store, clock, actions } = this.game;
     const { kind, amount, side } = intent;
     try {
-      const { market, player } = await store.tradeState(owner);
+      const { market, player } = await retryRead(clock, () => store.tradeState(owner));
       if (canTrade && !canTrade(market)) return refused("SeasonChanged");
       const quote = (kind === "buy" ? quoteBuy : quoteSell)(
         market,
@@ -246,15 +276,15 @@ export class CashOut {
     if (state.pending) {
       const tx = state.pending;
       const layer = state.stage === "exit" ? "rollup" : "base";
-      const status = await waitFor(clock, async () => {
-        const status = await actions.status(layer, tx);
+      const status = await waitFor(clock, async (remaining) => {
+        const status = await actions.status(layer, tx, remaining);
         return status === "pending" ? undefined : status;
       });
       if (status === "confirmed") await save(layer === "rollup" ? "waiting" : afterPayment);
       else {
         if (status === "expired" && layer === "base") {
           // A pruned signature history cannot prove that a transfer failed.
-          const current = await store.locate(owner);
+          const current = await retryRead(clock, () => store.locate(owner));
           if (current.where !== "base" || current.player.balance !== state.balanceBeforeSend) {
             throw Error("Balance changed. Check the original payment before trying again.");
           }
@@ -265,8 +295,8 @@ export class CashOut {
     if (state.stage === "harvest" || state.stage === "exit") {
       await save("harvest");
       const locate = () =>
-        waitFor(clock, async () => {
-          const location = await store.locate(owner);
+        waitFor(clock, async (remaining) => {
+          const location = await store.locate(owner, remaining);
           return location.where === "pending" ? undefined : location;
         });
       let location = await locate();
@@ -276,7 +306,7 @@ export class CashOut {
       }
       if (location.where === "missing") throw Error("Player not found");
       if (location.where === "rollup") {
-        await actions.validateDestination?.(destination);
+        await retryRead(clock, async () => actions.validateDestination?.(destination));
         if (location.player.balance < amount) throw new GameError("InsufficientBalance");
         await save("exit");
         await actions.exit(owner, (tx) => save("exit", tx));
@@ -284,8 +314,8 @@ export class CashOut {
       await save("waiting");
     }
     if (state.stage === "waiting" || state.stage === "withdraw") {
-      const p = await waitFor(clock, async () => {
-        const location = await store.locate(owner);
+      const p = await waitFor(clock, async (remaining) => {
+        const location = await store.locate(owner, remaining);
         return location.where === "base" ? location.player : undefined;
       });
       if (p.balance < amount) throw new GameError("InsufficientBalance");

@@ -37,6 +37,8 @@ export function useBell(session?: Session, device?: Device, market?: MarketView)
 interface Page {
   session?: Session;
   observation?: Observation;
+  now?: bigint;
+  refresh?: () => Promise<void>;
   players: PlayerView[];
   age: number;
   frozen: boolean;
@@ -53,6 +55,8 @@ export function useFeed() {
     let current: Session | undefined;
     let status: Connection = "connecting";
     let received = 0;
+    let lastSlot = -1n;
+    let chainNow: bigint | undefined;
     let players: PlayerView[] = [];
     let scanFailed = false;
     let polling = false;
@@ -93,11 +97,16 @@ export function useFeed() {
       const frozen =
         current.mode !== "recorded" && !!received && (status !== "online" || now - received > 3500);
       if (!frozen && now - lastPoll > 1250) void scan(current);
-      if (!dirty && !frozen) return;
+      const market = tape.current?.market;
+      const reading = market && !frozen ? current.time.now(market, current.clock) : chainNow;
+      if (!dirty && !frozen && reading === chainNow) return;
+      chainNow = reading;
       dirty = false;
       setPage({
         ...initial,
         session: current,
+        now: chainNow,
+        refresh,
         observation: tape.current,
         players,
         frozen,
@@ -106,8 +115,10 @@ export function useFeed() {
       });
     };
     const interval = setInterval(update, 250);
-    const deliver = ({ market }: Snapshot) => {
-      if (closed) return;
+    const deliver = ({ market, slot }: Snapshot) => {
+      if (closed || !current || (current.mode !== "recorded" && slot < lastSlot)) return;
+      lastSlot = slot;
+      current.time.now(market, current.clock);
       const last = tape.current?.market;
       if (
         last &&
@@ -127,6 +138,14 @@ export function useFeed() {
       tape.current = observe(tape.current, market);
       dirty = true;
       clearTimeout(timer);
+    };
+    const refresh = async () => {
+      const session = current;
+      if (!session) return;
+      const snapshot = await session.feed.snapshot();
+      if (closed || current !== session) return;
+      deliver(snapshot);
+      update();
     };
     const attach = (session: Session) => {
       if (closed) {

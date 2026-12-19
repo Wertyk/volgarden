@@ -1,5 +1,5 @@
 import { address, createSignerFromKeyPair, isAddress } from "@solana/kit";
-import { Leaderboard } from "@volgarden/application";
+import { ChainTime, Leaderboard, retryRead } from "@volgarden/application";
 import {
   cashJournal,
   createClients,
@@ -9,7 +9,7 @@ import {
   SolanaPlayerStore,
   systemClock,
 } from "@volgarden/solana";
-import { keyFor, post } from "./device";
+import { checkCapacity, findPayment, keyFor, post } from "./device";
 import { type Label, Notice, type Session } from "./session";
 
 interface PublicConfig extends Label {
@@ -23,12 +23,14 @@ interface PublicConfig extends Label {
   rollupWs: string;
 }
 export async function connect(origin = ""): Promise<Session> {
-  const response = await fetch(`${origin}/api/config`, {
-    signal: AbortSignal.timeout(8000),
-    cache: "no-store",
+  const raw: PublicConfig = await retryRead(systemClock, async () => {
+    const response = await fetch(`${origin}/api/config`, {
+      signal: AbortSignal.timeout(3000),
+      cache: "no-store",
+    });
+    if (!response.ok) throw Error("Configuration unavailable");
+    return response.json();
   });
-  if (!response.ok) throw Error("Configuration unavailable");
-  const raw: PublicConfig = await response.json();
   if (!raw.baseRpc || !raw.rollupRpc || !raw.feed || !raw.program || !raw.admin)
     throw Error("Incomplete network");
   const config = await createConfig({
@@ -57,6 +59,8 @@ export async function connect(origin = ""): Promise<Session> {
   });
   return {
     mode: "live",
+    time: new ChainTime(),
+    clock: systemClock,
     rollupRpc: config.rollupRpc,
     program: config.program,
     market: config.market,
@@ -71,6 +75,12 @@ export async function connect(origin = ""): Promise<Session> {
       if (!pair) return;
       const signer = await createSignerFromKeyPair(pair);
       class BrowserActions extends SolanaGameActions {
+        // CashOut runs this check on the rollup before every new exit,
+        // including a resumed one after a definitively failed transaction.
+        override async validateDestination(to: string) {
+          await super.validateDestination(to);
+          await checkCapacity();
+        }
         override async join(owner: string) {
           const signature = await post("join", { owner });
           if (signature) sent?.({ signature, layer: "base" });
@@ -92,6 +102,7 @@ export async function connect(origin = ""): Promise<Session> {
         owner: signer.address,
         game: { actions, store, clock: systemClock },
         journal: cashJournal(localStorage, config, signer.address),
+        findPayment: (state) => findPayment(clients.base, config, state, localStorage),
         validAddress: isAddress,
       };
     },
@@ -108,8 +119,11 @@ export async function compose(): Promise<Session> {
 }
 
 export async function recorded(): Promise<Session> {
-  const response = await fetch("/season.json", { signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Notice("Recording unavailable");
+  const recording = await retryRead(systemClock, async () => {
+    const response = await fetch("/season.json", { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) throw new Notice("Recording unavailable");
+    return response.text();
+  });
   const { decode, replay } = await import("./recording");
-  return replay(decode(await response.text()));
+  return replay(decode(recording));
 }

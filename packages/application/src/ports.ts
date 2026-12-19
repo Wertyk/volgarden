@@ -21,7 +21,7 @@ export interface MarketFeed {
 export type PlayerLocation =
   { where: "rollup" | "base"; player: PlayerView } | { where: "pending" | "missing" };
 export interface PlayerStore {
-  locate(owner: string): Promise<PlayerLocation>;
+  locate(owner: string, remainingMs?: number): Promise<PlayerLocation>;
   tradeState(owner: string): Promise<{ market: MarketView; player: PlayerView }>;
   openPositions(): Promise<PlayerView[]>;
   leaderboard(): Promise<PlayerView[]>;
@@ -56,7 +56,7 @@ export interface GameActions {
     save: BeforeSend,
     usedBlockhashes?: readonly string[],
   ): Promise<void>;
-  status(layer: "base" | "rollup", tx: Pending): Promise<TxStatus>;
+  status(layer: "base" | "rollup", tx: Pending, remainingMs?: number): Promise<TxStatus>;
   tickFallback(): Promise<void>;
   repairCrank(): Promise<void>;
 }

@@ -44,6 +44,8 @@
 body {
   margin: 0 auto;
   width: min(92%, 1160px);
+  /* Adding a position or a second Sell must not scroll the orders. */
+  overflow-anchor: none;
 }
 button,
 input {
@@ -159,7 +161,7 @@ h1 em {
   flex-shrink: 0;
 }
 .joined .heading {
-  margin: 6px auto;
+  margin: 4px auto;
 }
 .joined h1 {
   font-size: 20px;
@@ -265,6 +267,11 @@ canvas {
   vertical-align: -1px;
   margin-right: 4px;
 }
+.lockLabel.drawing {
+  color: var(--red);
+  left: 75%;
+  transform: translateX(calc(-100% - 5px));
+}
 .times {
   display: flex;
   justify-content: space-between;
@@ -355,9 +362,16 @@ canvas {
   white-space: nowrap;
 }
 .garden {
-  height: clamp(148px, 19vh, 208px);
+  --garden-height: clamp(148px, 19vh, 208px);
+  height: var(--garden-height);
   position: relative;
   isolation: isolate;
+}
+.joined .garden {
+  height: calc(var(--garden-height) - 8px);
+}
+.joined .log {
+  min-height: 36px;
 }
 .beds {
   display: flex;
@@ -578,6 +592,28 @@ canvas {
   color: var(--green);
   font-size: 17px;
 }
+.result b.loss {
+  color: var(--red);
+}
+.strike {
+  color: var(--red);
+  font-weight: 600;
+}
+.copyResult {
+  font: 12px var(--figures);
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.copyResult:hover {
+  color: var(--red);
+}
+@media (min-width: 1001px) {
+  .result:has(.copyResult) {
+    font-size: clamp(16px, 1.6vw, 21px);
+  }
+}
 .recorded {
   position: sticky;
   top: 0;
@@ -624,6 +660,29 @@ details p {
   font:
     17px / 1.5 Georgia,
     serif;
+}
+.payment {
+  margin: 8px 0;
+  color: var(--green);
+  font: 500 17px / 1.5 var(--display);
+}
+.payment a:where(:not(.destination)) {
+  color: var(--blue);
+  white-space: nowrap;
+  font: 12px var(--figures);
+}
+.destination {
+  font: 600 14px var(--figures);
+  white-space: nowrap;
+}
+.cashActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cashActions button:where(:not(.primary)) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 details label {
   display: block;
@@ -847,6 +906,9 @@ nav button:hover,
     min-height: 0;
     gap: 6px;
   }
+  .joined .log {
+    height: 36px;
+  }
   .log > div {
     gap: 8px;
   }
@@ -912,7 +974,7 @@ nav button:hover,
     margin: 0 6px;
   }
   .garden {
-    height: 134px;
+    --garden-height: 134px;
   }
   .beds {
     padding: 0;
@@ -921,6 +983,9 @@ nav button:hover,
     flex-basis: 68px;
   }
   .trade {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
     margin: 12px 0;
   }
   .stake {
@@ -936,7 +1001,7 @@ nav button:hover,
   }
   .orders {
     gap: 8px;
-    margin-top: 10px;
+    margin-top: 2px;
   }
   .order {
     display: grid;
@@ -974,13 +1039,15 @@ nav button:hover,
     display: none;
   }
   .tradeNote {
+    margin-top: 0;
     font-size: 11px;
     min-height: 32px;
   }
   .holding {
+    margin-top: 0;
     font-size: 12px;
     gap: 0 8px;
-    padding-top: 4px;
+    padding-top: 2px;
   }
   .holding > div {
     width: 100%;

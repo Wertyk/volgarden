@@ -1,4 +1,4 @@
-import type { MarketFeed, Snapshot } from "@volgarden/application";
+import { ChainTime, type MarketFeed, type Snapshot } from "@volgarden/application";
 import type { MarketView, PlayerView } from "@volgarden/domain";
 import type { Label, Session } from "./session";
 
@@ -10,7 +10,7 @@ interface Entry {
   patches: [number, Checkpoint][];
   positions?: PlayerView[];
 }
-interface Recording extends Label {
+export interface Recording extends Label {
   version: 1;
   entries: Entry[];
 }
@@ -40,6 +40,30 @@ export function capture(label: Label) {
     },
   };
 }
+// Do not publish a partial season after a reconnect or a missed callback.
+// seasonSamples stops at the lock's end, but meter.samples still drives the pen.
+export function recordSeason(label: Label) {
+  let log: ReturnType<typeof capture> | undefined;
+  let start = 0;
+  let drew = false;
+  return (snapshot: Snapshot, now: number, positions?: PlayerView[]) => {
+    const { market, slot } = snapshot;
+    if (log?.data.entries[0].market.seasonId !== market.seasonId) {
+      if (market.phase !== "live" || market.lastAt !== market.openedAt) return;
+      log = capture(label);
+      start = now;
+      drew = false;
+    }
+    const results = market.results.filter((r) => r.seasonId === market.seasonId);
+    log.append({ market: { ...market, results }, slot }, now - start, positions);
+    if (market.phase === "drawing") drew = true;
+    if (market.phase !== "idle") return;
+    const complete = drew && results.length && !results[0].void ? log.data : undefined;
+    log = undefined;
+    return complete;
+  };
+}
+
 export function encode(log: Recording) {
   return JSON.stringify(log, (_, v: unknown) =>
     typeof v === "bigint" ? { integer: v.toString() } : v,
@@ -75,6 +99,9 @@ export function* frames(log: Recording) {
 }
 export function replay(log: Recording): Session {
   const all = Array.from(frames(log));
+  // A real callback can arrive between two 250 ms text updates. Leave two
+  // updates to show the draw, preserving its ticks and the actual bell.
+  const draw = all.find((frame) => frame.snapshot.market.phase === "drawing");
   let index = 0;
   const feed: MarketFeed = {
     snapshot: async () => all[index].snapshot,
@@ -85,13 +112,19 @@ export function replay(log: Recording): Session {
         const frame = all[index];
         push(frame.snapshot);
         const next = (index + 1) % all.length;
-        timer = setTimeout(
-          () => {
-            index = next;
-            play();
-          },
-          next ? all[next].ms - frame.ms : 4800,
-        );
+        let delay = next ? all[next].ms - frame.ms : 4800;
+        if (
+          draw &&
+          next &&
+          frame.snapshot.market.phase === "drawing" &&
+          all[next].snapshot.market.phase === "idle"
+        ) {
+          delay = Math.max(delay, draw.ms + 500 - frame.ms);
+        }
+        timer = setTimeout(() => {
+          index = next;
+          play();
+        }, delay);
       };
       play();
       return () => clearTimeout(timer);
@@ -102,6 +135,11 @@ export function replay(log: Recording): Session {
     market: log.market,
     bots: log.bots,
     mode: "recorded",
+    time: new ChainTime(),
+    clock: {
+      nowMs: () => all[index].ms,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
     feed,
     positions: async () => all[index].positions,
     device: async () => undefined,

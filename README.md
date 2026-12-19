@@ -8,12 +8,12 @@ VolGarden is a live volatility market on a MagicBlock Ephemeral Rollup. A season
 
 ## A season in four steps
 
-| Step | Seconds | What happens |
-|---|---|---|
-| Trade | 0–89 | Buy and sell Storm and Calm against an on-chain pool. The share price is the volatility the market expects. |
-| Lock | 90–119 | Trading is closed. The program keeps reading the oracle. |
-| Bell | after 120 | A verifiable random number picks which of the last 30 seconds was the closing bell. |
-| Harvest | right after | Shares turn back into DEW. One Storm and one Calm always pay exactly 1 DEW together. |
+| Step    | Seconds     | What happens                                                                                                |
+| ------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
+| Trade   | 0–89        | Buy and sell Storm and Calm against an on-chain pool. The share price is the volatility the market expects. |
+| Lock    | 90–119      | Trading is closed. The program keeps reading the oracle.                                                    |
+| Bell    | after 120   | A verifiable random number picks which of the last 30 seconds was the closing bell.                         |
+| Harvest | right after | Shares turn back into DEW. One Storm and one Calm always pay exactly 1 DEW together.                        |
 
 The payout is a smooth curve, not a coin flip. With `v` the volatility measured up to the bell and `K` the level that was normal when the season opened:
 
@@ -27,13 +27,13 @@ Storm pays  v² / (v² + K²)        Calm pays  K² / (v² + K²)
 
 Realised volatility is a sum over every price move, so someone has to look at the price all the time. On Solana itself a season would mean about 1,200 paid transactions from a bot that everybody has to trust. Here the program looks by itself.
 
-| MagicBlock part | What it does in VolGarden | Without it |
-|---|---|---|
-| **Ephemeral Rollup** | The market and all players are delegated. Trades, ticks, the bell and harvests run there with zero fees. | Players pay for every trade and need SOL. |
-| **Hydra crank** | Calls `tick` every 10 slots, about every 100 ms. Only the crank can call it. If it is silent for 100 slots, anyone may tick, and the price still comes from the feed. | A trusted bot decides which prices count. |
-| **Pyth Lazer price feed on the rollup** | The program reads the SOL/USD account directly and checks its address, owner and age. | Prices are passed in by a client. |
-| **VRF** | Picks the bell second after trading has closed. | Whoever sends the last transaction can time the result. |
-| **Commit and undelegate** | Your balance returns to Solana and you withdraw DEW to any wallet. | Points in a database. |
+| MagicBlock part                         | What it does in VolGarden                                                                                                                                             | Without it                                              |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| **Ephemeral Rollup**                    | The market and all players are delegated. Trades, ticks, the bell and harvests run there with zero fees.                                                              | Players pay for every trade and need SOL.               |
+| **Hydra crank**                         | Calls `tick` every 10 slots, about every 100 ms. Only the crank can call it. If it is silent for 100 slots, anyone may tick, and the price still comes from the feed. | A trusted bot decides which prices count.               |
+| **Pyth Lazer price feed on the rollup** | The program reads the SOL/USD account directly and checks its address, owner and age.                                                                                 | Prices are passed in by a client.                       |
+| **VRF**                                 | Picks the bell second after trading has closed.                                                                                                                       | Whoever sends the last transaction can time the result. |
+| **Commit and undelegate**               | Your balance returns to Solana and you withdraw DEW to any wallet.                                                                                                    | Points in a database.                                   |
 
 Your key is created in the browser and holds no SOL. It signs trades on the rollup directly. The server pays only for what happens on Solana: joining and withdrawing.
 
@@ -51,13 +51,13 @@ _Filled from `evidence/` after the final run._
 
 ## Addresses
 
-| | |
-|---|---|
-| Program | [`F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa`](https://explorer.solana.com/address/F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa?cluster=devnet) |
+|                    |                                                                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Program            | [`F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa`](https://explorer.solana.com/address/F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa?cluster=devnet)                                                  |
 | Market (delegated) | [`CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt`](https://explorer.solana.com/address/CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt?cluster=custom&customUrl=https%3A%2F%2Fdevnet-eu.magicblock.app) |
-| DEW mint | [`8JJ8fhiGKswzT3b27rPiZzGwi3nPvEuyWbzRLY1bk1pW`](https://explorer.solana.com/address/8JJ8fhiGKswzT3b27rPiZzGwi3nPvEuyWbzRLY1bk1pW?cluster=devnet) |
-| DEW vault | [`69KBxNnaptdRGJE2SPMdqoWcxBduge5kPYgLd1JXT9Lv`](https://explorer.solana.com/address/69KBxNnaptdRGJE2SPMdqoWcxBduge5kPYgLd1JXT9Lv?cluster=devnet) |
-| Rollup | `https://devnet-eu.magicblock.app`, validator `MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e` |
+| DEW mint           | [`8JJ8fhiGKswzT3b27rPiZzGwi3nPvEuyWbzRLY1bk1pW`](https://explorer.solana.com/address/8JJ8fhiGKswzT3b27rPiZzGwi3nPvEuyWbzRLY1bk1pW?cluster=devnet)                                                  |
+| DEW vault          | [`69KBxNnaptdRGJE2SPMdqoWcxBduge5kPYgLd1JXT9Lv`](https://explorer.solana.com/address/69KBxNnaptdRGJE2SPMdqoWcxBduge5kPYgLd1JXT9Lv?cluster=devnet)                                                  |
+| Rollup             | `https://devnet-eu.magicblock.app`, validator `MEUGGrYPxKk17hCr7wpT6s8dtNokZj5U2L57vjYMS8e`                                                                                                        |
 
 ## The money
 
@@ -85,15 +85,15 @@ Browser ── device key ──▶ Ephemeral Rollup: market, players, ticks, tr
 
 Dependencies point inwards only.
 
-| Folder | Role |
-|---|---|
-| [`crates/domain`](crates/domain) | The market in pure Rust: phases, pool, payouts, sampling. No Solana inside. |
-| [`programs/volgarden`](programs/volgarden) | Anchor adapter: checks accounts, calls the domain, stores the result. |
-| [`packages/domain`](packages/domain) | The same formulas in TypeScript for quotes. Checked against vectors written by the Rust tests. |
-| [`packages/application`](packages/application) | Use cases and ports: join, trade, cash out, keeper, bots. |
-| [`packages/solana`](packages/solana) | Adapters: Codama client, `@solana/kit`, WebSocket. |
-| [`apps/web`](apps/web), [`apps/server`](apps/server) | React site, Hono server. |
-| [`tools/sim`](tools/sim) | Replays recorded prices to choose the market parameters. |
+| Folder                                               | Role                                                                                           |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [`crates/domain`](crates/domain)                     | The market in pure Rust: phases, pool, payouts, sampling. No Solana inside.                    |
+| [`programs/volgarden`](programs/volgarden)           | Anchor adapter: checks accounts, calls the domain, stores the result.                          |
+| [`packages/domain`](packages/domain)                 | The same formulas in TypeScript for quotes. Checked against vectors written by the Rust tests. |
+| [`packages/application`](packages/application)       | Use cases and ports: join, trade, cash out, keeper, bots.                                      |
+| [`packages/solana`](packages/solana)                 | Adapters: Codama client, `@solana/kit`, WebSocket.                                             |
+| [`apps/web`](apps/web), [`apps/server`](apps/server) | React site, Hono server.                                                                       |
+| [`tools/sim`](tools/sim)                             | Replays recorded prices to choose the market parameters.                                       |
 
 ## Run it
 

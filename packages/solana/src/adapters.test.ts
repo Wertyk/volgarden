@@ -9,6 +9,7 @@ import {
   getTransactionDecoder,
   type RpcTransport,
 } from "@solana/kit";
+import { GameError } from "@volgarden/application";
 import { afterEach, expect, it, vi } from "vitest";
 import { player } from "../../domain/test/fixtures";
 import {
@@ -17,6 +18,7 @@ import {
   DELEGATION_PROGRAM_ID,
   decodeEvents,
   findPlayerPda,
+  type GardenRpc,
   getBuyInstructionAsync,
   getJoinInstructionAsync,
   getPlayerEncoder,
@@ -132,6 +134,51 @@ it("subscribes, ignores corrupt and regressing frames, recovers on drop and 3s s
   expect(states.at(-1)).toBe("closed");
   expect(close).toHaveBeenCalledTimes(3);
 });
+it("aborts one stalled player poll after three seconds and ignores a late reply", async () => {
+  vi.useFakeTimers();
+  const base = rpc(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return context(account("", DELEGATION_PROGRAM_ID));
+  });
+  let signal: AbortSignal | undefined;
+  const late = vi.fn();
+  const rollup = {
+    getAccountInfo: () => ({
+      send: ({ abortSignal }: { abortSignal: AbortSignal }) => {
+        signal = abortSignal;
+        return new Promise((resolve) => {
+          abortSignal.addEventListener("abort", () =>
+            setTimeout(() => {
+              late();
+              resolve(context(null));
+            }, 100),
+          );
+        });
+      },
+    }),
+  } as unknown as GardenRpc;
+  const store = new SolanaPlayerStore({ ...config, player: async () => WIF }, { base, rollup });
+  const result = store.locate(WIF).catch((error) => error);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signal?.aborted).toBe(true);
+  expect(await result).toBeInstanceOf(Error);
+  expect(late).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(late).toHaveBeenCalledOnce();
+});
+
+it.each(["base", "rollup"])("treats a foreign owner on %s as a definite answer", async (layer) => {
+  const foreign = rpc(() => context(account("", VALIDATOR)));
+  const delegated = rpc(() => context(account("", DELEGATION_PROGRAM_ID)));
+  const store = new SolanaPlayerStore(config, {
+    base: layer === "base" ? foreign : delegated,
+    rollup: foreign,
+  });
+  await expect(store.locate(WIF)).rejects.toBeInstanceOf(GameError);
+});
+
 it("scans only matching players and prefers the base owner after exit", async () => {
   const owner = WIF;
   const [pubkey] = await findPlayerPda({ market: config.market, owner });
@@ -228,10 +275,12 @@ it("scopes events to VolGarden invocations and tolerates malformed data", () => 
   expect(programError({ InstructionError: [0, { Custom: 1 }] })).toBeUndefined();
 });
 
-function mockSender(status: unknown) {
+function mockSender(status: unknown, failOnce: string[] = []) {
   const calls: string[] = [];
   const transport = rpc((method, args) => {
     calls.push(method);
+    if (failOnce.includes(method) && calls.indexOf(method) === calls.length - 1)
+      throw Error("offline");
     switch (method) {
       case "getLatestBlockhash":
         return context({
@@ -257,6 +306,25 @@ function mockSender(status: unknown) {
   const sender = new TransactionSender(transport, "rollup", 500);
   return { sender, calls, transport };
 }
+it("retries blockhash, confirmation and fill reads without sending twice", async () => {
+  const payer = await generateKeyPairSigner();
+  const ix = await getJoinInstructionAsync({ payer, owner: WIF, market: config.market });
+  const reads = ["getLatestBlockhash", "getSignatureStatuses", "getTransaction"];
+  const { sender, calls } = mockSender({ confirmationStatus: "confirmed", err: null }, reads);
+  const id = await sender.send(payer, [ix]);
+  expect(await sender.logs(id)).toEqual(logs);
+  expect(calls.filter((method) => method === "sendTransaction")).toHaveLength(1);
+  for (const read of reads) expect(calls.filter((method) => method === read)).toHaveLength(2);
+});
+
+it("does not retry a transaction when the send response is lost", async () => {
+  const payer = await generateKeyPairSigner();
+  const ix = await getJoinInstructionAsync({ payer, owner: WIF, market: config.market });
+  const { sender, calls } = mockSender(null, ["sendTransaction"]);
+  await expect(sender.send(payer, [ix])).rejects.toThrow("offline");
+  expect(calls).toEqual(["getLatestBlockhash", "sendTransaction"]);
+});
+
 it("uses the warmed blockhash, journals before sending and checks program errors at confirmation", async () => {
   const payer = await generateKeyPairSigner();
   const ix = await getBuyInstructionAsync({
@@ -316,7 +384,12 @@ it("sponsors a wallet ATA and withdrawal together, with a separate device signat
   const payer = await generateKeyPairSigner();
   const owner = await generateKeyPairSigner();
   const { transport } = mockSender({ confirmationStatus: "confirmed", err: null });
-  const clients = { base: rpc(() => context(null)), rollup: transport };
+  const destination = vi
+    .fn(() => context(null))
+    .mockImplementationOnce(() => {
+      throw Error("offline");
+    });
+  const clients = { base: rpc(destination), rollup: transport };
   const sponsor = { address: payer.address, signTransactions: payer.signTransactions };
   const base = new TransactionSender(transport, "base");
   const submit = vi.spyOn(base, "send");
@@ -328,6 +401,7 @@ it("sponsors a wallet ATA and withdrawal together, with a separate device signat
   );
   const save = vi.fn(async () => {});
   await actions.withdraw(owner.address, owner.address, 100n, save);
+  expect(submit).toHaveBeenCalledOnce();
   expect(save).toHaveBeenCalledOnce();
   const [feePayer, instructions] = submit.mock.calls[0];
   expect(feePayer.address).toBe(payer.address);
@@ -339,34 +413,39 @@ it("sponsors a wallet ATA and withdrawal together, with a separate device signat
   expect(Object.keys(signed.signatures)).toEqual([payer.address, owner.address]);
 });
 
-it.each([20, 22])("ignores HTTP slot %i racing with a notification at 22", async (slot) => {
-  vi.useFakeTimers();
-  const deferred = Promise.withResolvers<unknown>();
-  const sockets: SocketHandlers[] = [];
-  const feed = new SolanaMarketFeed(
-    config,
-    rpc(() => deferred.promise),
-    (_, handlers) => {
-      sockets.push(handlers);
-      return { close: vi.fn(), send: vi.fn() };
-    },
-  );
-  const slots: bigint[] = [];
-  const stop = feed.subscribe(
-    (s) => slots.push(s.slot),
-    () => {},
-  );
-  sockets[0].open();
-  sockets[0].message(JSON.stringify({ id: 1, jsonrpc: "2.0", result: 12 }));
-  sockets[0].message(notification(22));
-  deferred.resolve(context(marketData, slot));
-  await vi.advanceTimersByTimeAsync(1);
-  sockets[0].drop();
-  stop();
-  await vi.advanceTimersByTimeAsync(10000);
-  expect(slots).toEqual([22n]);
-  expect(sockets).toHaveLength(1);
-});
+it.each([20, 22, "timeout"])(
+  "ignores HTTP result %s racing with a notification at 22",
+  async (slot) => {
+    vi.useFakeTimers();
+    const deferred = Promise.withResolvers<unknown>();
+    const sockets: SocketHandlers[] = [];
+    const feed = new SolanaMarketFeed(
+      config,
+      rpc(() => deferred.promise),
+      (_, handlers) => {
+        sockets.push(handlers);
+        return { close: vi.fn(), send: vi.fn() };
+      },
+    );
+    const slots: bigint[] = [];
+    const stop = feed.subscribe(
+      (s) => slots.push(s.slot),
+      () => {},
+    );
+    sockets[0].open();
+    sockets[0].message(JSON.stringify({ id: 1, jsonrpc: "2.0", result: 12 }));
+    sockets[0].message(notification(22));
+    if (slot === "timeout") deferred.reject(Error("timeout"));
+    else deferred.resolve(context(marketData, Number(slot)));
+    await vi.advanceTimersByTimeAsync(1);
+    sockets[0].message(notification(23));
+    sockets[0].drop();
+    stop();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(slots).toEqual([22n, 23n]);
+    expect(sockets).toHaveLength(1);
+  },
+);
 
 it("restores a pending cash-out from string storage and isolates each owner", async () => {
   const entries = new Map<string, string>();

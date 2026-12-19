@@ -44,6 +44,16 @@ export function format(value: bigint, digits = 2) {
 export function signed(value: bigint) {
   return (value > 0n ? "+" : "") + format(value);
 }
+export function seasonProfit(player: PlayerView, value: bigint) {
+  return value + player.proceeds - player.invested;
+}
+export function shareResult(player: PlayerView, result: SeasonResultView, site: string) {
+  if (result.void || result.seasonId !== player.seasonId) return null;
+  const profit = seasonProfit(player, positionValue(player, result.stormPpm));
+  if (profit <= 0n) return null;
+  const gain = format(profit, profit < SHARE / 100n ? 6 : 2);
+  return `I read the storm right: +${gain} DEW on VolGarden, season ${result.seasonId}. Guess how hard it shakes → ${site}`;
+}
 // Round only for display. Quotes and settlement always keep their full precision.
 function displayedPair(stormPpm: bigint) {
   const cent = PPM / 100n;
@@ -90,14 +100,13 @@ function seasonReport(result: SeasonResultView, line: number) {
   return `It shook ${actual} — the line was ${line.toFixed(1)}. Storm pays ${storm}, Calm ${calm}.`;
 }
 
-export function plate(m: MarketView) {
-  const { phase, secondsLeft } = phaseAt(m, m.lastAt);
+export function plate(m: MarketView, now = m.lastAt) {
+  const { phase, secondsLeft } = phaseAt(m, now);
   const result = m.results.find((r) => r.seasonId === m.seasonId);
   const elapsed = min(SEASON_SECONDS, max(1n, m.lastAt - m.openedAt + 1n));
   const idle = m.phase === "idle";
   const k =
-    result?.strike ??
-    (idle ? strike(openingMeter(m, m.lastAt).rate, m.config.strikeMulPpm) : m.strike);
+    result?.strike ?? (idle ? strike(openingMeter(m, now).rate, m.config.strikeMulPpm) : m.strike);
   const rate = result && !result.void ? result.rate : realisedRate(m, elapsed);
   const measured = !!m.seasonSamples && (!idle || !!result);
   const real = measured ? sigmaBps(rate) : null;
@@ -144,12 +153,18 @@ export function plate(m: MarketView) {
     season: idle ? m.seasonId + 1n : m.seasonId,
   };
 }
-export function card(m: MarketView, player: PlayerView | undefined, side: Side, amount: bigint) {
-  const model = plate(m);
+export function card(
+  m: MarketView,
+  player: PlayerView | undefined,
+  side: Side,
+  amount: bigint,
+  now = m.lastAt,
+) {
+  const model = plate(m, now);
   const q = stormPricePpm(m);
   const price = side === "storm" ? q : PPM - q;
   const label = displayedPair(q)[side];
-  const quote = quoteBuy(m, player ?? emptyPlayer(""), m.lastAt, side, amount);
+  const quote = quoteBuy(m, player ?? emptyPlayer(""), now, side, amount);
   const out = quote.ok ? quote.out : 0n;
   const share = model.projected;
   const atBell =
@@ -158,7 +173,7 @@ export function card(m: MarketView, player: PlayerView | undefined, side: Side, 
       : (out * (side === "storm" ? share : PPM - share)) / PPM;
   return { price, label, out, atBell, reason: quote.ok ? null : refusalMessage(quote.error) };
 }
-export function holding(m: MarketView, player: PlayerView) {
+export function holding(m: MarketView, player: PlayerView, now = m.lastAt) {
   const result = m.results.find((r) => r.seasonId === player.seasonId);
   const value = positionValue(player, result?.stormPpm ?? m);
   const sells = sides
@@ -166,9 +181,9 @@ export function holding(m: MarketView, player: PlayerView) {
     .map((side) => ({
       side,
       shares: player[side],
-      quote: quoteSell(m, player, m.lastAt, side, player[side]),
+      quote: quoteSell(m, player, now, side, player[side]),
     }));
-  return { value, profit: value + player.proceeds - player.invested, sells, settled: !!result };
+  return { value, profit: seasonProfit(player, value), sells, settled: !!result };
 }
 
 export function plants(m: MarketView, players: PlayerView[], owner?: string) {

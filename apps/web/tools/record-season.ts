@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import type { PlayerView } from "@volgarden/domain";
 import { connect } from "../src/composition";
-import { capture, encode } from "../src/recording";
+import { encode, type Recording, recordSeason } from "../src/recording";
 
 const origin = new URL(process.argv[2] ?? "http://localhost:8080").origin;
 const session = await connect(origin);
@@ -19,9 +20,7 @@ const keepAwake = async () => {
   }
 };
 void keepAwake();
-const log = capture(session);
-let season: bigint | undefined;
-let start = 0;
+const record = recordSeason(session);
 let players: PlayerView[] | undefined;
 let polling = false;
 const refresh = async () => {
@@ -39,38 +38,33 @@ console.log("Watching SOL/USD. Waiting for the next full season.");
 const timer = setInterval(refresh, 1100);
 let stop: () => void = () => {};
 try {
-  await new Promise<void>((resolve, reject) => {
+  const log = await new Promise<Recording>((resolve, reject) => {
     const deadline = setTimeout(() => reject(Error("No complete season in 12 minutes")), 720000);
     stop = session.feed.subscribe(
       (snapshot) => {
-        const m = snapshot.market;
-        if (!season) {
-          if (m.phase !== "live" || m.lastAt !== m.openedAt) return;
-          season = m.seasonId;
-          start = Date.now();
-          console.log("Recording season", String(season));
-        }
-        if (season !== m.seasonId) {
-          clearTimeout(deadline);
-          reject(Error("Missed the bell"));
-          return;
-        }
-        // Results for earlier seasons are not part of this recording.
-        const results = m.results.filter((result) => result.seasonId === season);
-        log.append({ ...snapshot, market: { ...m, results } }, Date.now() - start, players);
+        const log = record(snapshot, Math.round(performance.now()), players);
         players = undefined;
-        if (m.results.some((r) => r.seasonId === season)) {
+        if (log) {
           clearTimeout(deadline);
-          resolve();
+          resolve(log);
         }
       },
       (state) => console.log(state),
     );
   });
+  const raw = encode(log);
+  const bytes = gzipSync(raw).length;
+  const last = log.entries.at(-1);
+  const draw = log.entries.find((frame) => frame.market.phase === "drawing");
+  if (!last || !draw) throw Error("Missing bell draw");
+  console.log(
+    `Season ${last.market.seasonId}: ${last.ms} ms, draw ${last.ms - draw.ms} ms, bell ${last.market.results[0].bell}s, ${bytes} bytes gzip`,
+  );
+  if (bytes >= 400000) throw Error("Recording exceeds the 400 KB gzip budget");
   const output = new URL("../public/season.json", import.meta.url);
   await mkdir(new URL(".", output), { recursive: true });
-  await writeFile(output, encode(log.data));
-  console.log("Saved", log.data.entries.length, "observations to public/season.json");
+  await writeFile(output, raw);
+  console.log("Saved", log.entries.length, "observations to public/season.json");
 } finally {
   controller.abort();
   stop();

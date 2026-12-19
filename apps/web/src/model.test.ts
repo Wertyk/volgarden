@@ -1,12 +1,86 @@
 import { CashOut, JoinGame } from "@volgarden/application";
 import { PPM, SHARE } from "@volgarden/domain";
 import { describe, expect, it, vi } from "vitest";
-import { stormStrength } from "./drawing";
+import { deflection, drawingSecond, stormStrength } from "./drawing";
 import { fakeSession, sample } from "./fake";
-import { amountOf, card, dismiss, format, hints, observe, plate, specimen } from "./model";
+import {
+  amountOf,
+  card,
+  dismiss,
+  emptyPlayer,
+  format,
+  hints,
+  observe,
+  plate,
+  shareResult,
+  specimen,
+} from "./model";
 import { capture, decode, encode, frames } from "./recording";
 
 describe("field observations", () => {
+  it("keeps the height of every peak across the checkpoint and tick boundary", () => {
+    const peaks = [0.00001, 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.02];
+    expect(deflection(0)).toBe(0);
+    for (const [i, move] of peaks.entries()) {
+      expect(deflection(move)).toBeGreaterThan(deflection(peaks[i - 1] ?? 0) + 0.01);
+      expect(deflection(move)).toBeLessThan(1);
+      expect(deflection(-move)).toBe(-deflection(move));
+    }
+    const m = sample(15);
+    const history = observe(undefined, {
+      ...m,
+      checkpoints: [
+        { price: 1000000n, sumSq: 0n },
+        { price: 1010000n, sumSq: 0n },
+      ],
+      meter: { ...m.meter, prevPrice: 1010000n },
+    });
+    const tick = sample(16);
+    const live = observe(history, { ...tick, meter: { ...tick.meter, prevPrice: 1020100n } });
+    expect(live.points[0]).toEqual(history.points[0]);
+    expect(live.points.map((p) => p.checkpoint)).toEqual([true, false]);
+    expect(live.points.map((p) => deflection(p.move))).toEqual([
+      deflection(0.01),
+      deflection(0.01),
+    ]);
+  });
+  it("draws only over the lock, from the end through the callback", async () => {
+    const end = sample(1200);
+    const drawing = (await fakeSession("drawing").feed.snapshot()).market;
+    expect(drawingSecond(sample(1199), false)).toBeNull();
+    expect(drawingSecond(end, false)).not.toBeNull();
+    const seconds = new Set<number | null>();
+    for (let i = 0n; i < 40n; i++) {
+      const m = { ...drawing, meter: { ...drawing.meter, samples: drawing.meter.samples + i } };
+      const second = drawingSecond(m, false);
+      expect(second).toBeGreaterThanOrEqual(90);
+      expect(second).toBeLessThan(120);
+      seconds.add(second);
+      expect(drawingSecond(m, true)).toEqual(drawingSecond(end, true));
+    }
+    expect(seconds.size).toBeGreaterThan(10);
+    expect(drawingSecond((await fakeSession("result").feed.snapshot()).market, false)).toBeNull();
+    expect(drawingSecond((await fakeSession("void").feed.snapshot()).market, false)).toBeNull();
+  });
+  it("shares only a positive net season result, including sale proceeds", async () => {
+    const { market } = await fakeSession("result").feed.snapshot();
+    const result = { ...market.results[0], seasonId: 4n, stormPpm: 750000n };
+    const me = {
+      ...emptyPlayer("you"),
+      seasonId: 4n,
+      storm: 100n * SHARE,
+      invested: 50n * SHARE,
+      proceeds: 2750000n,
+    };
+    const url = "https://garden.example";
+    expect(shareResult(me, result, url)).toBe(
+      "I read the storm right: +27.75 DEW on VolGarden, season 4. Guess how hard it shakes → https://garden.example",
+    );
+    expect(shareResult(me, { ...result, void: true }, url)).toBeNull();
+    expect(shareResult(me, { ...result, seasonId: 3n }, url)).toBeNull();
+    expect(shareResult(me, { ...result, stormPpm: 472500n }, url)).toBeNull();
+    expect(shareResult(me, { ...result, stormPpm: 1000n }, url)).toBeNull();
+  });
   it("uses only distinct account samples, with separate change counts", () => {
     const m = sample(0);
     const opening = observe(undefined, m);
@@ -193,3 +267,26 @@ it("can open, lock, settle and trade the next practice season", async () => {
     vi.useRealTimers();
   }
 });
+
+it.each(["storm", "calm"] as const)(
+  "moves the %s pool against the displayed minimum before execution in refused",
+  async (side) => {
+    const session = fakeSession("refused");
+    const device = await session.device(true);
+    if (!device) throw Error();
+    const { game, owner } = device;
+    const player = await new JoinGame(game).run(owner);
+    const amount = 10n * SHARE;
+    const before = card((await session.feed.snapshot()).market, player, side, amount);
+    const minimum = (before.out * 99n) / 100n;
+    await expect(game.actions.buy(owner, side, amount, minimum)).rejects.toMatchObject({
+      code: "Slippage",
+    });
+    const after = card((await session.feed.snapshot()).market, player, side, amount);
+    expect(after.out).toBeLessThan(minimum);
+    expect(after.price).toBeGreaterThan(before.price);
+    await expect(
+      game.actions.buy(owner, side, amount, (after.out * 99n) / 100n),
+    ).resolves.toMatchObject({ out: after.out });
+  },
+);

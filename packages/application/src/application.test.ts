@@ -92,6 +92,92 @@ it("rejoins a base player and bounds the wait", async () => {
   expect(f.actions.join).not.toHaveBeenCalled();
 });
 
+it.each(["missing", "base"] as const)(
+  "survives one failed read while waiting for the rollup from %s",
+  async (where) => {
+    const game = fake();
+    const locate = vi
+      .spyOn(game.store, "locate")
+      .mockResolvedValueOnce(where === "missing" ? { where } : { where, player })
+      .mockResolvedValueOnce({ where: "pending" })
+      .mockRejectedValueOnce(Error("RPC timed out"));
+    expect(await new JoinGame(game).run("a")).toBe(player);
+    expect(locate).toHaveBeenCalledTimes(4);
+    expect(game.actions.join).toHaveBeenCalledTimes(where === "missing" ? 1 : 0);
+    expect(game.actions.rejoin).toHaveBeenCalledTimes(where === "base" ? 1 : 0);
+  },
+);
+
+it("retries the first lookup twice with a pause and never retries a send", async () => {
+  const game = fake();
+  const locate = vi
+    .spyOn(game.store, "locate")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("timeout"))
+    .mockResolvedValueOnce({ where: "missing" });
+  const lost = Error("lost reply");
+  vi.mocked(game.actions.join).mockRejectedValueOnce(lost);
+  await expect(new JoinGame(game).run("a")).rejects.toBe(lost);
+  expect(locate).toHaveBeenCalledTimes(3);
+  expect(game.clock.nowMs()).toBeGreaterThan(100000);
+  expect(game.clock.nowMs()).toBeLessThan(102000);
+  expect(game.actions.join).toHaveBeenCalledOnce();
+});
+
+it("stops immediately on a definite error both before and during the wait", async () => {
+  const game = fake();
+  const error = new GameError("InvalidPlayer");
+  const locate = vi.spyOn(game.store, "locate").mockRejectedValue(error);
+  const join = new JoinGame(game);
+  await expect(join.run("a")).rejects.toBe(error);
+  locate.mockResolvedValueOnce({ where: "pending" });
+  await expect(join.run("a")).rejects.toBe(error);
+  expect(locate).toHaveBeenCalledTimes(3);
+  expect(game.clock.nowMs()).toBe(100000);
+});
+
+it("reports the last read failure at the deadline even after more pending polls", async () => {
+  const game = fake();
+  game.at({ where: "pending" });
+  const last = Error("second failure");
+  vi.spyOn(game.store, "locate")
+    .mockResolvedValueOnce({ where: "missing" })
+    .mockRejectedValueOnce(Error("first failure"))
+    .mockRejectedValueOnce(last);
+  await expect(new JoinGame(game).run("a")).rejects.toBe(last);
+  expect(game.clock.nowMs()).toBe(160000);
+  expect(game.actions.join).toHaveBeenCalledOnce();
+});
+
+it("limits the last lookup to the time remaining in the join wait", async () => {
+  const game = fake();
+  const locate = vi
+    .spyOn(game.store, "locate")
+    .mockResolvedValueOnce({ where: "pending" })
+    .mockImplementationOnce(async () => {
+      game.advance(59000);
+      return { where: "pending" };
+    })
+    .mockResolvedValue({ where: "pending" });
+  await expect(new JoinGame(game).run("a")).rejects.toThrow(/timed out/);
+  expect(locate).toHaveBeenLastCalledWith("a", 500);
+  expect(game.clock.nowMs()).toBe(160000);
+});
+
+it("retries a fresh quote twice without repeating a buy with an unknown outcome", async () => {
+  const game = fake();
+  const read = vi
+    .spyOn(game.store, "tradeState")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("timeout"));
+  const lost = Error("lost reply");
+  vi.mocked(game.actions.buy).mockRejectedValueOnce(lost);
+  const intent = { kind: "buy", side: "calm", amount: SHARE } as const;
+  await expect(new PlaceTrade(game).run("a", intent, 0n)).rejects.toBe(lost);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(game.actions.buy).toHaveBeenCalledOnce();
+});
+
 it("quotes fresh state, protects the limit and returns the event fill", async () => {
   const f = fake();
   const trade = new PlaceTrade(f);
@@ -643,6 +729,81 @@ function cashFixture() {
   };
   return { f, request, journal, tab: () => new CashOut(f, journal) };
 }
+it("survives a failed read before harvest, after harvest, on exit and on the paid return", async () => {
+  const { f, request, tab } = cashFixture();
+  const timeout = Error("timeout");
+  const locate = vi
+    .spyOn(f.store, "locate")
+    .mockRejectedValueOnce(timeout)
+    .mockResolvedValueOnce({ where: "rollup", player: { ...player, storm: SHARE } })
+    .mockRejectedValueOnce(timeout)
+    .mockResolvedValueOnce({ where: "rollup", player })
+    .mockRejectedValueOnce(timeout)
+    .mockResolvedValueOnce({ where: "base", player })
+    .mockResolvedValueOnce({ where: "base", player })
+    .mockRejectedValueOnce(timeout);
+  const done = await tab().start({ ...request, rejoin: true });
+  expect(done.stage).toBe("done");
+  expect(locate).toHaveBeenCalledTimes(9);
+  expect(f.actions.harvest).toHaveBeenCalledOnce();
+  expect(f.actions.exit).toHaveBeenCalledOnce();
+  expect(f.actions.withdraw).toHaveBeenCalledOnce();
+  expect(f.actions.rejoin).toHaveBeenCalledOnce();
+});
+
+it.each(["exit", "withdraw"] as const)(
+  "keeps the original %s signature through a failed status poll",
+  async (stage) => {
+    const { f, request, journal, tab } = cashFixture();
+    const pending = { signature: "original", lastValidBlockHeight: 123n };
+    journal.save({ ...request, stage, pending });
+    f.at({ where: "base", player });
+    const status = vi
+      .spyOn(f.actions, "status")
+      .mockResolvedValueOnce("pending")
+      .mockRejectedValueOnce(Error("timeout"))
+      .mockImplementationOnce(async () => {
+        expect(journal.load()?.pending).toEqual(pending);
+        return "confirmed";
+      });
+    expect((await tab().resume(request)).stage).toBe("done");
+    const layer = stage === "exit" ? "rollup" : "base";
+    expect(status.mock.calls).toEqual([
+      [layer, pending, 60000],
+      [layer, pending, 59500],
+      [layer, pending, 59000],
+    ]);
+    expect(f.actions.exit).not.toHaveBeenCalled();
+    expect(f.actions.withdraw).toHaveBeenCalledTimes(stage === "withdraw" ? 0 : 1);
+  },
+);
+
+it("retains the payment signature when every status read times out, including across reload", async () => {
+  const { f, request, journal, tab } = cashFixture();
+  const pending = { signature: "uncertain", lastValidBlockHeight: 123n };
+  journal.save({ ...request, stage: "withdraw", pending });
+  const offline = Error("RPC offline");
+  const status = vi.spyOn(f.actions, "status").mockRejectedValue(offline);
+  await expect(tab().resume(request)).rejects.toBe(offline);
+  expect(journal.load()?.pending).toEqual(pending);
+  status.mockResolvedValue("confirmed");
+  expect((await tab().resume(request)).stage).toBe("done");
+  expect(status).toHaveBeenLastCalledWith("base", pending, expect.any(Number));
+  expect(f.actions.withdraw).not.toHaveBeenCalled();
+});
+
+it("keeps an expired payment pending if the balance changed after a failed read", async () => {
+  const { f, request, journal, tab } = cashFixture();
+  const pending = { signature: "original", lastValidBlockHeight: 123n };
+  journal.save({ ...request, stage: "withdraw", pending, balanceBeforeSend: player.balance });
+  vi.spyOn(f.actions, "status").mockResolvedValue("expired");
+  f.at({ where: "base", player: { ...player, balance: player.balance - SHARE } });
+  vi.spyOn(f.store, "locate").mockRejectedValueOnce(Error("timeout"));
+  await expect(tab().resume(request)).rejects.toThrow(/Balance changed/);
+  expect(journal.load()?.pending).toEqual(pending);
+  expect(f.actions.withdraw).not.toHaveBeenCalled();
+});
+
 it("rejects stale tab A after completing A then B, even as a new request", async () => {
   const { f, request, journal, tab } = cashFixture();
   f.at({ where: "base", player });

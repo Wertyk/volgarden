@@ -6,7 +6,7 @@ import {
   getBase58Decoder,
   getBase64Encoder,
 } from "@solana/kit";
-import type { PlayerLocation, PlayerStore } from "@volgarden/application";
+import { GameError, type PlayerLocation, type PlayerStore } from "@volgarden/application";
 import { hasPosition, type MarketView, type PlayerView } from "@volgarden/domain";
 import { DELEGATION_PROGRAM_ID } from "./addresses";
 import { type Clients, type GardenConfig, type GardenRpc, SYSTEM_PROGRAM } from "./config";
@@ -17,6 +17,7 @@ import {
   type Market,
   PLAYER_DISCRIMINATOR,
 } from "./generated";
+import { readRpc } from "./runtime";
 
 interface RawAccount {
   owner: string;
@@ -26,11 +27,12 @@ const decode = getBase64Encoder();
 const marketDecoder = getMarketDecoder();
 const playerDecoder = getPlayerDecoder();
 export function readMarket(c: GardenConfig, value: RawAccount | null): Market {
-  if (!value || value.owner !== c.program || value.data[1] !== "base64")
-    throw Error("Market unavailable");
+  if (!value) throw Error("Market unavailable");
+  if (value.owner !== c.program || value.data[1] !== "base64")
+    throw new GameError("InvalidMarket", "Invalid market account");
   const bytes = decode.encode(value.data[0]);
   if (bytes.length !== marketDecoder.fixedSize || !containsBytes(bytes, MARKET_DISCRIMINATOR, 0))
-    throw Error("Invalid market account");
+    throw new GameError("InvalidMarket", "Invalid market account");
   const account = marketDecoder.decode(bytes);
   if (
     account.admin !== c.admin ||
@@ -38,7 +40,7 @@ export function readMarket(c: GardenConfig, value: RawAccount | null): Market {
     account.mint !== c.mint ||
     account.state.phase > 2
   )
-    throw Error("Market mismatch");
+    throw new GameError("InvalidMarket", "Market mismatch");
   return account;
 }
 export function marketView(m: Market): MarketView {
@@ -71,50 +73,58 @@ export function marketView(m: Market): MarketView {
 }
 
 function readPlayer(c: GardenConfig, value: RawAccount | null, owner?: Address): PlayerView {
-  if (!value || value.owner !== c.program || value.data[1] !== "base64")
-    throw Error("Player unavailable");
+  if (!value) throw Error("Player unavailable");
+  if (value.owner !== c.program) throw new GameError("InvalidPlayer", "Invalid player owner");
+  if (value.data[1] !== "base64") throw new GameError("InvalidPlayer", "Invalid player account");
   const bytes = decode.encode(value.data[0]);
   if (bytes.length !== playerDecoder.fixedSize || !containsBytes(bytes, PLAYER_DISCRIMINATOR, 0))
-    throw Error("Invalid player account");
+    throw new GameError("InvalidPlayer", "Invalid player account");
   const data = playerDecoder.decode(bytes);
-  if (data.market !== c.market || (owner && owner !== data.owner)) throw Error("Player mismatch");
+  if (data.market !== c.market || (owner && owner !== data.owner))
+    throw new GameError("InvalidPlayer", "Player mismatch");
   return { ...data.state, owner: data.owner };
 }
 export async function fetchAccount(
   rpc: GardenRpc,
   key: Address,
   commitment: "processed" | "confirmed" = "confirmed",
-  signal = AbortSignal.timeout(10000),
+  signal?: AbortSignal,
 ) {
-  return rpc.getAccountInfo(key, { encoding: "base64", commitment }).send({ abortSignal: signal });
+  const read = (abortSignal: AbortSignal) =>
+    rpc.getAccountInfo(key, { encoding: "base64", commitment }).send({ abortSignal });
+  return signal ? read(signal) : readRpc(read);
 }
 export class SolanaPlayerStore implements PlayerStore {
   constructor(
     private readonly c: GardenConfig,
     private readonly clients: Clients,
   ) {}
-  async locate(id: string): Promise<PlayerLocation> {
+  async locate(id: string, remainingMs?: number): Promise<PlayerLocation> {
     const owner = address(id);
-    const key = await this.c.player(owner);
-    const { value } = await fetchAccount(this.clients.base, key);
-    if (!value) return { where: "missing" };
-    if (value.owner === this.c.program)
-      return { where: "base", player: readPlayer(this.c, value, owner) };
-    if (value.owner !== DELEGATION_PROGRAM_ID) throw Error("Invalid player owner");
-    const er = await fetchAccount(this.clients.rollup, key, "processed");
-    if (er.value?.owner !== this.c.program) return { where: "pending" };
-    return { where: "rollup", player: readPlayer(this.c, er.value, owner) };
+    return readRpc<PlayerLocation>(async (signal) => {
+      const key = await this.c.player(owner);
+      const { value } = await fetchAccount(this.clients.base, key, "confirmed", signal);
+      if (!value) return { where: "missing" };
+      if (value.owner !== DELEGATION_PROGRAM_ID)
+        return { where: "base", player: readPlayer(this.c, value, owner) };
+      const er = await fetchAccount(this.clients.rollup, key, "processed", signal);
+      if (!er.value || er.value.owner === DELEGATION_PROGRAM_ID) return { where: "pending" };
+      return { where: "rollup", player: readPlayer(this.c, er.value, owner) };
+    }, remainingMs);
   }
   async tradeState(id: string) {
     const owner = address(id);
+    const key = await this.c.player(owner);
     const {
       value: [market, player],
-    } = await this.clients.rollup
-      .getMultipleAccounts([this.c.market, await this.c.player(owner)], {
-        encoding: "base64",
-        commitment: "processed",
-      })
-      .send({ abortSignal: AbortSignal.timeout(5000) });
+    } = await readRpc((abortSignal) =>
+      this.clients.rollup
+        .getMultipleAccounts([this.c.market, key], {
+          encoding: "base64",
+          commitment: "processed",
+        })
+        .send({ abortSignal }),
+    );
     return {
       market: marketView(readMarket(this.c, market)),
       player: readPlayer(this.c, player, owner),
@@ -122,29 +132,31 @@ export class SolanaPlayerStore implements PlayerStore {
   }
   async scan(layer: keyof Clients) {
     // Discriminator (8 bytes), owner (32 bytes), then market.
-    const rows = await this.clients[layer]
-      .getProgramAccounts(this.c.program, {
-        encoding: "base64",
-        commitment: layer === "base" ? "confirmed" : "processed",
-        filters: [
-          { dataSize: BigInt(playerDecoder.fixedSize) },
-          {
-            memcmp: {
-              offset: 0n,
-              encoding: "base58",
-              bytes: getBase58Decoder().decode(PLAYER_DISCRIMINATOR) as Base58EncodedBytes,
+    const rows = await readRpc((abortSignal) =>
+      this.clients[layer]
+        .getProgramAccounts(this.c.program, {
+          encoding: "base64",
+          commitment: layer === "base" ? "confirmed" : "processed",
+          filters: [
+            { dataSize: BigInt(playerDecoder.fixedSize) },
+            {
+              memcmp: {
+                offset: 0n,
+                encoding: "base58",
+                bytes: getBase58Decoder().decode(PLAYER_DISCRIMINATOR) as Base58EncodedBytes,
+              },
             },
-          },
-          {
-            memcmp: {
-              offset: 40n,
-              encoding: "base58",
-              bytes: this.c.market as string as Base58EncodedBytes,
+            {
+              memcmp: {
+                offset: 40n,
+                encoding: "base58",
+                bytes: this.c.market as string as Base58EncodedBytes,
+              },
             },
-          },
-        ],
-      })
-      .send({ abortSignal: AbortSignal.timeout(15000) });
+          ],
+        })
+        .send({ abortSignal }),
+    );
     return rows.map(({ account }) => readPlayer(this.c, account));
   }
   async openPositions() {

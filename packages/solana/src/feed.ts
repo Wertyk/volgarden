@@ -96,7 +96,13 @@ export class SolanaMarketFeed implements MarketFeed {
             if (subscription !== undefined || !Number.isSafeInteger(frame.result)) return;
             subscription = frame.result;
             // Subscribe first so a racing HTTP read cannot create a hole.
-            void this.snapshot(controller.signal).then((s) => deliver(s, false), drop);
+            void this.snapshot(controller.signal).then(
+              (s) => deliver(s, false),
+              () => {
+                // A notification may already have supplied a newer snapshot.
+                if (!online) drop();
+              },
+            );
             return;
           }
           if (

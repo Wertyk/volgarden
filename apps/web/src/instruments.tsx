@@ -1,7 +1,24 @@
 import { type MarketView, type PlayerView, positionValue } from "@volgarden/domain";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
-import { drawPlant, drawStrip, landscape, rain, stormStrength, weather } from "./drawing";
-import { format, names, type Observation, plants, plate } from "./model";
+import {
+  drawingSecond,
+  drawPlant,
+  drawStrip,
+  landscape,
+  rain,
+  stormStrength,
+  weather,
+} from "./drawing";
+import {
+  format,
+  names,
+  type Observation,
+  plants,
+  plate,
+  seasonProfit,
+  shareResult,
+  signed,
+} from "./model";
 import type { Session } from "./session";
 
 export const explorer = (id: string) =>
@@ -63,44 +80,65 @@ function Surface({ paint, tape, revision }: { paint: Painter; tape?: Tape; revis
   return <canvas ref={ref} />;
 }
 
+// Only strike for a callback we witnessed. Opening an already settled season
+// shows the final ink immediately.
+export function useStrike(m?: MarketView) {
+  const [watching, setWatching] = useState<bigint>();
+  const season = m?.seasonId;
+  const phase = m?.phase;
+  const result = m && plate(m).result;
+  const strike =
+    result &&
+    !result.void &&
+    watching === season &&
+    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ? result.bell
+      : null;
+  useEffect(() => {
+    if (phase === "live" || phase === "drawing") {
+      setWatching(season);
+    } else if (strike !== null) {
+      const timer = setTimeout(() => setWatching(undefined), 650);
+      return () => clearTimeout(timer);
+    } else setWatching(undefined);
+  }, [phase, season, strike]);
+  return strike;
+}
+
 export function Trace({
   tape,
   m,
+  striking,
   hint,
   useHint,
 }: {
   tape: Tape;
   m?: MarketView;
+  striking: boolean;
   hint: boolean;
   useHint: () => void;
 }) {
   const result = m && plate(m).result;
   const warming = m?.seasonId === 0n;
-  const [flash, setFlash] = useState(false);
-  const previousSeason = useRef<bigint | undefined>(undefined);
+  const drawing = m && drawingSecond(m, true) !== null;
   const bell = result && !result.void ? result.bell : null;
-  useEffect(() => {
-    if (bell === null) setFlash(false);
-    if (bell !== null && previousSeason.current === m?.seasonId) {
-      setFlash(true);
-      const timer = setTimeout(() => setFlash(false), 400);
-      return () => clearTimeout(timer);
-    }
-    previousSeason.current = m?.seasonId;
-  }, [bell, m?.seasonId]);
   return (
     <div className="strip">
       <div className="roll">
         <Surface
           tape={tape}
-          revision={flash}
-          paint={(c, w, h, frame, reduced) =>
-            drawStrip(c, w, h, frame, reduced, flash && !reduced ? 1 : 0)
-          }
+          revision={striking}
+          paint={(c, w, h, frame, reduced) => {
+            // The canvas may see the callback before the next text refresh.
+            const arriving = drawing && frame?.market.seasonId === m?.seasonId;
+            drawStrip(c, w, h, frame, reduced, !reduced && (arriving || striking) ? 1 : 0);
+          }}
         />
-        <span className="lockLabel">
+        <span className={drawing ? "lockLabel drawing" : "lockLabel"}>
           {warming ? (
             "Warm-up"
+          ) : drawing ? (
+            "Drawing"
           ) : bell === null ? (
             <>
               <svg
@@ -138,7 +176,7 @@ export function Trace({
 export function Scale({ m }: { m?: MarketView }) {
   const v = m && plate(m);
   const a = v?.real,
-    b = v?.expected;
+    b = v?.result ? v.line : v?.expected;
   const value = (n?: number | null) => (n == null ? "—" : n.toFixed(1));
   const unit = (n: number) => (n / (v?.scale ?? 1)) * 100;
   const x = unit(a ?? 0),
@@ -146,9 +184,9 @@ export function Scale({ m }: { m?: MarketView }) {
   return (
     <section className="scale" aria-label="Volatility in basis points">
       <div className="now">
-        <span>Shaking now</span>
+        <span>{v?.result && !v.result.void ? "It shook" : "Shaking now"}</span>
         <strong>
-          {value(a)} <small>bp</small>
+          {value(a)}&nbsp;<small>bp</small>
         </strong>
       </div>
       <div className="ruler">
@@ -220,9 +258,9 @@ export function Scale({ m }: { m?: MarketView }) {
         </div>
       </div>
       <div className="expected">
-        <span>Market expects</span>
+        <span>{v?.result ? "The line" : "Market expects"}</span>
         <strong>
-          {value(b)} <small>bp</small>
+          {value(b)}&nbsp;<small>bp</small>
         </strong>
       </div>
     </section>
@@ -319,7 +357,7 @@ export function Garden({
             {label(selected.owner)} · {names[selected.side]}
           </b>
           <span>
-            {format(selected.shares)} shares · {format(selected.value)} DEW
+            {format(selected.shares)}&nbsp;shares · {format(selected.value)}&nbsp;DEW
           </span>
           <span>{selected.owner}</span>
           <a href={explorer(selected.owner)} target="_blank" rel="noreferrer">
@@ -328,6 +366,23 @@ export function Garden({
         </aside>
       )}
     </section>
+  );
+}
+
+function CopyResult({ text }: { text: string }) {
+  const [label, setLabel] = useState("Copy result");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setLabel("Copied");
+    } catch {
+      setLabel("Copy failed");
+    }
+  }
+  return (
+    <button type="button" className="copyResult" onClick={copy}>
+      {label}
+    </button>
   );
 }
 
@@ -348,7 +403,7 @@ export function Payout({
   const [step, setStep] = useState(0);
   useEffect(() => {
     if (payout === undefined || frozen) return;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       setStep(4);
       return;
     }
@@ -360,6 +415,21 @@ export function Payout({
     }, 250);
     return () => clearInterval(timer);
   }, [payout, frozen]);
-  if (payout === undefined) return null;
-  return <b> Your payout · {format((payout * BigInt(step)) / 4n)} DEW</b>;
+  if (!me || !result || payout === undefined) return null;
+  const profit = seasonProfit(me, payout);
+  const text = shareResult(me, result, location.origin);
+  return (
+    <>
+      {" "}
+      <b className={profit < 0n ? "loss" : undefined}>
+        Your payout · {format((payout * BigInt(step)) / 4n)}&nbsp;DEW ({signed(profit)})
+      </b>
+      {text && (
+        <>
+          {" "}
+          <CopyResult key={text} text={text} />
+        </>
+      )}
+    </>
+  );
 }

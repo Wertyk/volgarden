@@ -7,7 +7,13 @@ import {
   type Instruction,
   type TransactionPartialSigner,
 } from "@solana/kit";
-import type { BeforeSend, GameActions, Pending, TxStatus } from "@volgarden/application";
+import {
+  type BeforeSend,
+  type GameActions,
+  type Pending,
+  retryRead,
+  type TxStatus,
+} from "@volgarden/application";
 import type { Side } from "@volgarden/domain";
 import { fetchAccount, readMarket } from "./accounts";
 import { crankAddress } from "./addresses";
@@ -29,6 +35,7 @@ import {
   getVoidSeasonInstruction,
   getWithdrawInstructionAsync,
 } from "./generated";
+import { readRpc, systemClock } from "./runtime";
 import { TransactionSender } from "./sender";
 import { buildRejoin, buildWithdraw, createAta, type Sponsorship } from "./sponsored";
 
@@ -189,7 +196,9 @@ export class SolanaGameActions implements GameActions {
     usedBlockhashes: readonly string[] = [],
   ) {
     const owner = this.owner(id);
-    const { target, destination, existing } = await this.destination(to);
+    const { target, destination, existing } = await retryRead(systemClock, () =>
+      this.destination(to),
+    );
     const relay = this.signers.sponsored;
     if (relay) {
       const lifetime = await this.senders.base.withdrawalLifetime(usedBlockhashes);
@@ -228,14 +237,15 @@ export class SolanaGameActions implements GameActions {
       : [createAta(this.sponsor.address, destination, target, this.c.mint), ix];
     await this.senders.base.send(this.sponsor, instructions, save, usedBlockhashes);
   }
-  status(layer: keyof Clients, tx: Pending) {
-    if (layer === "base" && tx.signature.startsWith("sponsored:")) return this.sponsoredStatus(tx);
-    return this.senders[layer].status(tx);
+  status(layer: keyof Clients, tx: Pending, remainingMs?: number) {
+    if (layer === "base" && tx.signature.startsWith("sponsored:"))
+      return readRpc((signal) => this.sponsoredStatus(tx, signal), remainingMs);
+    return this.senders[layer].status(tx, remainingMs);
   }
-  private async sponsoredStatus(tx: Pending): Promise<TxStatus> {
+  private async sponsoredStatus(tx: Pending, abortSignal: AbortSignal): Promise<TxStatus> {
     const [, player, ownerSignature] = tx.signature.split(":");
     const { base } = this.clients;
-    const options = { abortSignal: AbortSignal.timeout(10000) };
+    const options = { abortSignal };
     const rows = await base
       .getSignaturesForAddress(address(player), { commitment: "confirmed", limit: 8 })
       .send(options);

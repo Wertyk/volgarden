@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { useAccount } from "./account";
 import { Sky, Speaker, Sprig } from "./etchings";
 import { useBell, useFeed } from "./feed";
-import { explorer, Garden, Payout, Scale, Trace } from "./instruments";
+import { explorer, Garden, Payout, Scale, Trace, useStrike } from "./instruments";
 import { dismiss, format, type Hint, hints, plate } from "./model";
 import { preference, remember, useSound } from "./sound";
 import { Rankings, Trade, Withdrawal } from "./trading";
@@ -42,13 +42,25 @@ export function App() {
 }
 
 function MarketPage() {
-  const { session, tape, observation, players, scanFailed, age, frozen, unavailable, retry } =
-    useFeed();
-  const account = useAccount(session, frozen);
+  const {
+    session,
+    tape,
+    observation,
+    now,
+    refresh,
+    players,
+    scanFailed,
+    age,
+    frozen,
+    unavailable,
+    retry,
+  } = useFeed();
+  const account = useAccount(session, frozen, refresh);
   const { muted, toggle } = useSound(observation, frozen);
   const m = observation?.market;
   useBell(session, account.device, frozen ? undefined : m);
-  const vm = m && plate(m);
+  const strike = useStrike(frozen ? undefined : m);
+  const vm = m && plate(m, now);
   const [remaining, setRemaining] = useState<readonly Hint[]>(() =>
     hints.filter((h) => !preference(h)),
   );
@@ -118,17 +130,31 @@ function MarketPage() {
           <Speaker mute={muted} />
           <span>{muted ? "Unmute" : "Mute"}</span>
         </button>
-        {account.ready && account.player ? (
-          <strong className="balance">{format(account.player.balance)} DEW</strong>
+        {account.pending ? (
+          <strong className="balance">
+            {account.cash?.stage === "rejoin"
+              ? "DEW sent"
+              : account.error && !account.retrying
+                ? "Check withdrawal"
+                : "Withdrawing…"}
+          </strong>
+        ) : account.ready && account.player ? (
+          <strong className="balance">{format(account.player.balance)}&nbsp;DEW</strong>
         ) : (
           <button
             type="button"
             className="primary play"
-            disabled={disabled || !!account.busy}
-            onClick={() => (account.pending ? reveal("cash") : account.play())}
+            disabled={disabled || !!account.busy || account.retrying}
+            onClick={account.play}
           >
-            {account.busy ? "Working…" : account.pending ? "Resume" : "Play"}
-            {!account.busy && !account.pending && <small> +1,000 DEW</small>}
+            {account.busy || account.retrying
+              ? "Working…"
+              : account.cash?.cancelled
+                ? "Return"
+                : "Play"}
+            {!account.busy && !account.retrying && !account.cash?.cancelled && (
+              <small> +1,000&nbsp;DEW</small>
+            )}
           </button>
         )}
       </header>
@@ -159,14 +185,20 @@ function MarketPage() {
             </div>
             <div className="phase">
               {vm?.title}{" "}
-              {vm && (vm.phase === "trading" || vm.phase === "locked") && (
+              {vm && (vm.phase === "trading" || (vm.phase === "locked" && vm.secondsLeft > 0)) && (
                 <b>
                   {vm.secondsLeft}s{vm.phase === "trading" ? " left" : ""}
                 </b>
               )}
             </div>
           </div>
-          <Trace tape={tape} m={m} hint={show("strip")} useHint={() => retire("strip")} />
+          <Trace
+            tape={tape}
+            m={m}
+            striking={strike !== null}
+            hint={show("strip")}
+            useHint={() => retire("strip")}
+          />
           <Scale m={m} />
           <div className="bulletin" aria-live="polite">
             {unavailable || frozen ? (
@@ -178,6 +210,8 @@ function MarketPage() {
                   Retry
                 </button>
               </div>
+            ) : strike !== null ? (
+              <p className="message strike">Bell struck at {strike}s</p>
             ) : vm?.report && m ? (
               <p className="result">
                 {vm.report}
@@ -203,6 +237,7 @@ function MarketPage() {
           />
           <Trade
             m={m}
+            now={now}
             disabled={disabled}
             account={account}
             hint={show("trade")}
@@ -217,7 +252,7 @@ function MarketPage() {
               <b>{observation ? (observation.exact ? "" : "≥") + observation.changes : "—"}</b>
             </span>
             <span>
-              Your network fees <b>0 SOL</b>
+              Your network fees <b>0&nbsp;SOL</b>
             </span>
             <span>
               Last trade <b>{account.lastTrade ?? "—"}</b>
@@ -252,18 +287,18 @@ function MarketPage() {
             <summary>How it works</summary>
             <p>
               Bigger price moves in either direction pay Storm more, smaller ones pay Calm more, and
-              a pair always pays 1 DEW.
+              a pair always pays 1&nbsp;DEW.
             </p>
             <p>
               The trace follows SOL/USD returns. Shaking now measures the season so far. Market
               expects translates the pool price to the same scale. One basis point (bp) is 0.01%.
             </p>
             <p>
-              Trade for 90 seconds. Then a random second from 90 to 119 decides the payout. At the
-              line{vm ? ` (${vm.line.toFixed(1)} bp)` : ""}, both shares pay 0.50. The quoted
-              maximum assumes a full 1 DEW per share. Buys and sales include a{" "}
-              {m ? format(m.config.feePpm * 100n) : "1"}% pool fee, with 1% price tolerance on fresh
-              quotes.
+              Trade for 90&nbsp;seconds. Then a random second from 90 to 119 decides the payout. At
+              the line{vm ? ` (${vm.line.toFixed(1)}\u00a0bp)` : ""}, both shares pay 0.50. The
+              quoted maximum assumes a full 1&nbsp;DEW per share. Buys and sales include a{" "}
+              {m ? format(m.config.feePpm * 100n) : "1"}% pool fee, with 1% price tolerance on the
+              quote you click.
             </p>
             <p>
               Solana devnet · DEW is a test token with no value. We fund the pool and run the

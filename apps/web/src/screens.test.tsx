@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { GameError } from "@volgarden/application";
+import { SHARE } from "@volgarden/domain";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Payout, Scale } from "./instruments";
 import { App } from "./main";
+import { emptyPlayer, plate } from "./model";
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   localStorage.clear();
+  sessionStorage.clear();
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 function show(mode: string) {
   history.replaceState(null, "", `/?fake=${mode}`);
@@ -43,7 +49,7 @@ async function play(mode: string) {
 it.each([
   ["limit", /Join limit/],
   ["sponsor", /sponsor is out/],
-  ["refused", /price changed/],
+  ["refused", /The price moved\. Check the new price\./],
 ] as const)("explains %s", async (mode, message) => {
   await play(mode);
   if (mode === "refused") {
@@ -70,13 +76,13 @@ it("joins, dismisses hints, buys and sells from controls, sends DEW and returns"
   });
   fireEvent.change(screen.getByLabelText("DEW amount"), { target: { value: "20" } });
   fireEvent.click(screen.getByRole("button", { name: /Send DEW/ }));
-  await waitFor(() => expect(document.body.textContent).toContain("20.00 DEW sent"));
+  await waitFor(() => expect(document.body.textContent).toContain("20.00\u00a0DEW sent"));
   expect(
     (screen.getByRole("button", { name: /It will settle/ }) as HTMLButtonElement).disabled,
   ).toBe(false);
 });
 
-it("falls back to the captured stream without enabling a device or labelling it live", async () => {
+it("retries configuration before falling back to the read-only captured stream", async () => {
   const { capture, encode } = await import("./recording");
   const { fakeSession } = await import("./fake");
   const session = fakeSession("live");
@@ -85,10 +91,19 @@ it("falls back to the captured stream without enabling a device or labelling it 
   const fetch = vi
     .spyOn(globalThis, "fetch")
     .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("recording interrupted"))
     .mockResolvedValueOnce(new Response(encode(log.data)));
   show("");
-  await screen.findByText(/Recorded season, not live/);
-  expect(fetch.mock.calls.map((args) => args[0])).toEqual(["/api/config", "/season.json"]);
+  await screen.findByText(/Recorded season, not live/, {}, { timeout: 2500 });
+  expect(fetch.mock.calls.map((args) => args[0])).toEqual([
+    "/api/config",
+    "/api/config",
+    "/api/config",
+    "/season.json",
+    "/season.json",
+  ]);
   expect(screen.queryByText("Live")).toBeNull();
   expect((screen.getAllByRole("button", { name: /^Play/ })[0] as HTMLButtonElement).disabled).toBe(
     true,
@@ -96,30 +111,164 @@ it("falls back to the captured stream without enabling a device or labelling it 
   expect(await screen.findAllByText("bot")).toHaveLength(8);
 });
 
-it("restores an interrupted withdrawal without automatically joining or starting another payment", async () => {
+it("reopens all five saved stages and keeps the receipt until a new withdrawal starts", async () => {
+  const composition = await import("./composition");
+  const { fakeSession } = await import("./fake");
+  vi.spyOn(composition, "compose").mockImplementation(async () => fakeSession("cash"));
+  vi.useFakeTimers();
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const reload = async () => {
+    cleanup();
+    vi.clearAllTimers();
+    show("cash");
+    await advance(300);
+    await advance(0);
+  };
+  const send = async (amount: string) => {
+    fireEvent.click(screen.getByText("Take your DEW home"));
+    fireEvent.change(screen.getByLabelText("Solana address"), {
+      target: { value: "11111111111111111111111111111111" },
+    });
+    fireEvent.change(screen.getByLabelText("DEW amount"), { target: { value: amount } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send DEW" })));
+  };
+  try {
+    await reload();
+    fireEvent.click(screen.getByRole("button", { name: /^Play\s*\+/ }));
+    await advance(200);
+    await send("123.45");
+    for (let step = 1; step <= 5; step++) {
+      expect(screen.getByText(new RegExp(`Step ${step} of 5`))).toBeTruthy();
+      expect(screen.queryByText(/Resume|Retry/)).toBeNull();
+      expect(!!screen.queryByText(/123.45 DEW sent/)).toBe(step === 5);
+      await reload();
+      if (step % 2) await advance(1600);
+    }
+    expect(screen.getByText("876.55 DEW")).toBeTruthy();
+    await reload();
+    expect(screen.getByText("876.55 DEW")).toBeTruthy();
+    expect(screen.getByText(/123.45 DEW sent/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Transaction/ }).getAttribute("href")).toContain(
+      "/tx/practicePayment?",
+    );
+    await send("1");
+    expect(screen.queryByText(/123.45 DEW sent/)).toBeNull();
+    expect(screen.getByText(/Step 1 of 5/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("checks an interrupted payment, shows its receipt through a failed rejoin and retries only on request", async () => {
+  const composition = await import("./composition");
+  const { fakeSession } = await import("./fake");
+  const session = fakeSession("live");
+  const account = await session.device(true);
+  if (!account) throw Error();
+  const { owner, game, journal } = account;
+  const { actions } = game;
+  await actions.join(owner);
+  await actions.exit(owner, async () => {});
+  const destination = "Dc7M11111111111111111111111111111111111112RJ";
+  const request = { id: "saved", owner, destination, amount: 123450000n, rejoin: true };
+  await actions.withdraw(owner, destination, request.amount, async (pending) => {
+    await journal.save({ ...request, stage: "withdraw", pending, balanceBeforeSend: 1000000000n });
+  });
+  const withdraw = vi.spyOn(actions, "withdraw");
+  const status = vi.spyOn(actions, "status");
+  const rejoin = vi.spyOn(actions, "rejoin").mockRejectedValueOnce(Error("offline"));
+  vi.spyOn(composition, "compose").mockResolvedValue(session);
+  show("live");
+  const link = await screen.findByRole("link", { name: /transaction/i });
+  expect(link.getAttribute("href")).toBe(
+    "https://explorer.solana.com/tx/practicePayment?cluster=devnet",
+  );
+  expect(screen.getByTitle(destination).textContent).toBe("Dc7M…2RJ");
+  expect(screen.getByTitle(destination).getAttribute("aria-label")).toBe(destination);
+  expect(screen.getByText(/123.45 DEW sent/)).toBeTruthy();
+  expect(screen.getByText(/Step 5 of 5/)).toBeTruthy();
+  expect(screen.queryByText(/Resume/)).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/return to the garden/i);
+  expect(status).toHaveBeenCalledWith(
+    "base",
+    expect.objectContaining({ signature: "practicePayment" }),
+    expect.any(Number),
+  );
+  expect(rejoin).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: /Retry/ }));
+  await screen.findByText("876.55 DEW");
+  expect(rejoin).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/Step 5/)).toBeNull();
+  cleanup();
+  show("live");
+  await screen.findByText("876.55 DEW");
+  expect(screen.getByText(/123.45 DEW sent/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: /transaction/i }).getAttribute("href")).toBe(
+    link.getAttribute("href"),
+  );
+  expect(withdraw).not.toHaveBeenCalled();
+  expect(rejoin).toHaveBeenCalledTimes(2);
+});
+
+it("finishes an older saved return without asking to send again", async () => {
   const composition = await import("./composition");
   const { fakeSession } = await import("./fake");
   const session = fakeSession("live");
   const account = await session.device(true);
   if (!account) throw Error();
   await account.game.actions.join(account.owner);
+  await account.game.actions.exit(account.owner, async () => {});
   const rejoin = vi.spyOn(account.game.actions, "rejoin");
   const withdraw = vi.spyOn(account.game.actions, "withdraw");
-  const destination = "11111111111111111111111111111111";
   await account.journal.save({
     stage: "rejoin",
-    id: "saved",
+    id: "legacy",
     owner: account.owner,
-    destination,
-    amount: 20000000n,
+    destination: "11111111111111111111111111111111",
+    amount: 20000001n,
     rejoin: true,
   });
   vi.spyOn(composition, "compose").mockResolvedValueOnce(session);
   show("live");
-  const button = await screen.findByRole("button", { name: /Resume withdrawal/ });
-  expect(rejoin).not.toHaveBeenCalled();
-  fireEvent.click(button);
-  await screen.findByText(/20.00 DEW sent/);
+  await screen.findByText(/20.000001 DEW sent/);
+  await screen.findByText("1,000.00 DEW");
+  expect(rejoin).toHaveBeenCalledTimes(1);
+  expect(withdraw).not.toHaveBeenCalled();
+});
+
+it("offers an address correction for a refused destination and never reports a cancelled transfer as paid", async () => {
+  const composition = await import("./composition");
+  const { fakeSession } = await import("./fake");
+  const session = fakeSession("live");
+  const account = await session.device(true);
+  if (!account) throw Error();
+  const { game, owner, journal } = account;
+  await game.actions.join(owner);
+  const exit = vi.spyOn(game.actions, "exit");
+  const withdraw = vi.spyOn(game.actions, "withdraw");
+  game.actions.validateDestination = async () => {
+    throw new GameError("destination", "Enter a wallet address or an active DEW token account.");
+  };
+  await journal.save({
+    id: "invalid",
+    stage: "harvest",
+    owner,
+    destination: "11111111111111111111111111111111",
+    amount: 20000000n,
+    rejoin: true,
+  });
+  vi.spyOn(composition, "compose").mockResolvedValue(session);
+  show("live");
+  expect((await screen.findByRole("alert")).textContent).toContain("Enter a wallet address");
+  fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+  await screen.findByLabelText("Solana address");
+  expect((await journal.load())?.cancelled).toBe(true);
+  cleanup();
+  show("live");
+  await screen.findByText("1,000.00 DEW");
+  expect(screen.queryByText(/DEW sent/)).toBeNull();
+  expect(exit).not.toHaveBeenCalled();
   expect(withdraw).not.toHaveBeenCalled();
 });
 
@@ -136,11 +285,91 @@ it("shows season and all-time ranks and remembers mute", async () => {
   expect(screen.getByText("All-time").getAttribute("aria-pressed")).toBe("true");
 });
 
+it("compares the final reading with the settled line and leaves an empty idle scale alone", async () => {
+  const { fakeSession } = await import("./fake");
+  const { market } = await fakeSession("result").feed.snapshot();
+  const result = { ...market.results[0], rate: 8_000_000_000n, strike: 2_250_000_000n };
+  const settled = { ...market, results: [result] };
+  const { container, rerender } = render(<Scale m={settled} />);
+  expect(screen.getByText("The line")).toBeTruthy();
+  expect(container.querySelector(".now strong")?.textContent).toMatch(/^9\.8\sbp$/);
+  expect(container.querySelector(".expected strong")?.textContent).toMatch(/^5\.2\sbp$/);
+  const view = plate(settled);
+  expect(container.querySelector("g.expected svg")?.getAttribute("x")).toBe(
+    `${(view.line / view.scale) * 100}%`,
+  );
+
+  rerender(<Scale m={(await fakeSession("idle").feed.snapshot()).market} />);
+  expect(screen.getByText("Market expects")).toBeTruthy();
+  expect(container.querySelector(".expected strong")?.textContent).toMatch(/^—\sbp$/);
+  expect(container.querySelector("g.expected")).toBeNull();
+});
+
+it.each([
+  [0n, "−43.26"],
+  [46n, "+2.74"],
+] as const)("shows signed season P&L next to the payout with %s DEW sold", async (sold, pnl) => {
+  const { fakeSession } = await import("./fake");
+  const { market } = await fakeSession("result").feed.snapshot();
+  const m = { ...market, results: [{ ...market.results[0], stormPpm: 67_400n }] };
+  const player = {
+    ...emptyPlayer("you"),
+    seasonId: m.seasonId,
+    storm: 100n * SHARE,
+    invested: 50n * SHARE,
+    proceeds: sold * SHARE,
+  };
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  render(<Payout m={m} players={[player]} owner="you" frozen={false} />);
+  expect(screen.getByText(`Your payout · 6.74 DEW (${pnl})`)).toBeTruthy();
+});
+
+it.each([false, true])(
+  "draws, strikes and offers only the settled win (reduced motion %s)",
+  async (reduced) => {
+    const composition = await import("./composition");
+    const { fakeSession } = await import("./fake");
+    vi.spyOn(composition, "compose").mockResolvedValueOnce(fakeSession("bell"));
+    vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
+    const writeText = vi.fn().mockRejectedValueOnce(Error("denied")).mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.useFakeTimers();
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    try {
+      show("bell");
+      await advance(500);
+      await advance(500);
+      expect(screen.getByText("Trading closed")).toBeTruthy();
+      await advance(2000);
+      expect(screen.getByText("Drawing the bell")).toBeTruthy();
+      expect(screen.queryByText("Copy result")).toBeNull();
+      await advance(1250);
+      expect(screen.queryByText(/Storm pays [0-9]/)).toBeNull();
+      await advance(500);
+      expect(screen.getByText("Bell · 106s")).toBeTruthy();
+      expect(!!screen.queryByText("Bell struck at 106s")).toBe(!reduced);
+      expect(!!screen.queryByText("Copy result")).toBe(reduced);
+      await advance(1000);
+      const copy = screen.getByRole("button", { name: "Copy result" });
+      await act(async () => fireEvent.click(copy));
+      expect(screen.getByText("Copy failed")).toBeTruthy();
+      await act(async () => fireEvent.click(copy));
+      expect(screen.getByText("Copied")).toBeTruthy();
+      const gain = screen.getByText(/^P&L /).textContent?.slice(4);
+      expect(writeText).toHaveBeenLastCalledWith(
+        `I read the storm right: ${gain} DEW on VolGarden, season 4. Guess how hard it shakes → ${location.origin}`,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it.each(["idle", "result", "live"] as const)("gives a plain payout quote in %s", async (mode) => {
   show(mode);
   await screen.findByText("Practice feed");
   const order = screen.getByRole("button", { name: /It will shake/ });
-  expect(order.textContent).toMatch(/Pays up to [\d,.]+ DEW/);
+  expect(order.textContent).toMatch(/pays up to [\d,.]+\u00a0DEW/i);
   expect(order.textContent?.includes("if it ended now")).toBe(mode === "live");
 });
 
@@ -150,7 +379,7 @@ it("shows the current countdown only while the tab is hidden", async () => {
   await screen.findByText("Practice feed");
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   fireEvent(document, new Event("visibilitychange"));
-  expect(document.title).toMatch(/^\d+s left · VolGarden$/);
+  await waitFor(() => expect(document.title).toMatch(/^\d+s left · VolGarden$/));
   hidden.mockReturnValue(false);
   fireEvent(document, new Event("visibilitychange"));
   expect(document.title).toBe(title);
@@ -226,7 +455,8 @@ it("rings silently after five unclaimed seconds, once across tabs and reloads", 
 it.each(["result", "void"])("explains the next buy on both orders after %s", async (mode) => {
   show(mode);
   await screen.findByText("Practice feed");
-  expect(screen.getAllByText(/Your next buy opens season 2/)).toHaveLength(2);
+  expect(screen.getAllByText("Opens season 2")).toHaveLength(2);
+  expect(screen.getAllByText(/^pays up to [\d,.]+ DEW$/)).toHaveLength(2);
   expect(screen.queryByText("Quote unavailable")).toBeNull();
 });
 
@@ -244,9 +474,39 @@ it("keeps the next season visible while the opening price is stale", async () =>
   vi.spyOn(composition, "compose").mockResolvedValueOnce(session);
   show("result");
   await screen.findByText("Waiting for a fresh price.");
-  expect(screen.getAllByText(/Your next buy opens season 2/)).toHaveLength(2);
+  expect(screen.getAllByText("Opens season 2")).toHaveLength(2);
   expect(screen.queryByText("Quote unavailable")).toBeNull();
-  expect(screen.queryByText(/Pays up to/)).toBeNull();
+  expect(screen.queryByText(/pays up to/i)).toBeNull();
+});
+
+it("keeps the trade receipt through the draw and clears it at settlement", async () => {
+  const composition = await import("./composition");
+  const { fakeSession } = await import("./fake");
+  vi.spyOn(composition, "compose").mockResolvedValueOnce(fakeSession("live"));
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.useFakeTimers();
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    show("live");
+    await advance(500);
+    fireEvent.click(screen.getByRole("button", { name: /^Play\s*\+/ }));
+    await advance(250);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /It will settle/ })));
+    expect(screen.getByText(/Bought .* calm shares/)).toBeTruthy();
+    await advance(62000);
+    expect(screen.getByText("Drawing the bell")).toBeTruthy();
+    expect(screen.getByText(/Bought .* calm shares/)).toBeTruthy();
+    await advance(2000);
+    expect(screen.getByText(/Storm pays [0-9]/)).toBeTruthy();
+    expect(screen.queryByText(/Bought/)).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /It will shake/ })));
+    expect(screen.getByText(/Bought .* storm shares/)).toBeTruthy();
+    await advance(500);
+    expect(screen.getByText("Trading open")).toBeTruthy();
+    expect(screen.getByText(/Bought .* storm shares/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("retires the remaining hints ten seconds after the first confirmed trade", async () => {

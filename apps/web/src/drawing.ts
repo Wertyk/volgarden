@@ -1,3 +1,4 @@
+import { type MarketView, SEASON_SECONDS, TRADE_SECONDS } from "@volgarden/domain";
 import type { Observation, Plant } from "./model";
 
 type Pen = CanvasRenderingContext2D;
@@ -37,6 +38,24 @@ function path(c: Pen, d: string, fill?: string) {
 }
 function hatch(c: Pen, w: number, h: number, step: number) {
   for (let i = -h; i < w; i += step) line(c, i, h, i + h, 0);
+}
+
+// Linear near zero, logarithmic for large moves. The same fixed scale draws
+// the history, the first live tick and the pen without rescaling earlier ink.
+export function deflection(move: number) {
+  const height = Math.asinh(move * 60000);
+  return height / Math.hypot(4, height);
+}
+
+export function drawingSecond(m: MarketView, reduced: boolean) {
+  if (m.phase !== "drawing" && (m.phase !== "live" || m.lastAt < m.openedAt + SEASON_SECONDS))
+    return null;
+  const first = Number(TRADE_SECONDS);
+  const last = Number(SEASON_SECONDS) - 1;
+  // The meter keeps ticking after seasonSamples stops. A frozen feed stops
+  // this sweep too. Only the callback can place the actual bell.
+  const sweep = reduced ? 0 : Math.cos(tau * (Number(m.meter.samples % 24n) / 24));
+  return Math.round((first + last - (last - first) * sweep) / 2);
 }
 
 export function drawStrip(
@@ -92,9 +111,7 @@ export function drawStrip(
     c.restore();
     return;
   }
-  // Deflections are signed returns. A fixed nonlinear scale keeps small ticks
-  // legible while containing outliers within the paper.
-  const y = (r: number) => middle - h * 0.445 * Math.tanh(r * 15500);
+  const y = (r: number) => middle - h * 0.445 * deflection(r);
   c.strokeStyle = blue;
   c.lineWidth = w < 500 ? 1.35 : 1.75;
   c.lineJoin = "round";
@@ -104,16 +121,34 @@ export function drawStrip(
     c.lineTo(x(point.second), y(point.move));
   }
   c.stroke();
-  const end = x(tip.second);
   if (!result) {
-    const penY = y(tip.move);
+    const drawing = tape ? drawingSecond(tape.market, reduced) : null;
+    const end = x(drawing ?? tip.second);
+    const penY = drawing === null ? y(tip.move) : h * 0.42;
+    if (drawing !== null) {
+      c.save();
+      c.strokeStyle = red;
+      c.lineWidth = 1;
+      c.setLineDash([2, 3]);
+      line(c, end, penY + 4, end, h);
+      const label = reduced ? "90–119s" : `${drawing}s`;
+      c.font = "600 12px Plex, monospace";
+      c.textAlign = "center";
+      const half = c.measureText(label).width / 2 + 5;
+      const center = Math.min(w - half, Math.max(x(90) + half, end));
+      c.fillStyle = paper;
+      c.fillRect(center - half, h * 0.72 - 10, half * 2, 20);
+      c.fillStyle = red;
+      c.fillText(label, center, h * 0.72 + 4);
+      c.restore();
+    }
     c.save();
     c.translate(end, penY);
     c.lineWidth = 1.5;
-    c.strokeStyle = blue;
+    c.strokeStyle = drawing === null ? blue : red;
     oval(c, 0, 0, 4, 4, paper);
-    oval(c, 0, 0, 1.8, 1.8, blue);
-    c.rotate(end > w * 0.9 ? -0.66 : 0.66);
+    oval(c, 0, 0, 1.8, 1.8, drawing === null ? blue : red);
+    c.rotate(drawing !== null ? -0.38 : end > w * 0.9 ? -0.66 : 0.66);
     c.strokeStyle = ink;
     path(c, "M0 -3 L-6 -19 L-4 -28 H4 L6 -19 Z", paper);
     line(c, 0, -3, 0, -18);

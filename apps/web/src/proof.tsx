@@ -42,11 +42,11 @@ function median(sorted: number[]) {
 }
 
 function slots(value?: number) {
-  return value === undefined ? "—" : `${value} slots`;
+  return value === undefined ? "—" : `${value}\u00a0slots`;
 }
 
 function estimate(ms?: number) {
-  return ms === undefined ? null : <small>≈ {Math.round(ms)} ms</small>;
+  return ms === undefined ? null : <small>≈ {Math.round(ms)}&nbsp;ms</small>;
 }
 
 function Totals({ records }: { records: Evidence[] }) {
@@ -104,11 +104,11 @@ function Totals({ records }: { records: Evidence[] }) {
       </div>
       <div>
         <dt>Player trading fees</dt>
-        <dd>{units(dew, 6)} DEW</dd>
+        <dd>{units(dew, 6)}&nbsp;DEW</dd>
       </div>
       <div>
         <dt>Player network fees</dt>
-        <dd>{units(lamports, 9)} SOL</dd>
+        <dd>{units(lamports, 9)}&nbsp;SOL</dd>
       </div>
     </dl>
   );
