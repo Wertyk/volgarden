@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { useAccount } from "./account";
+import { type Account, useAccount } from "./account";
 import { Sky, Speaker, Sprig } from "./etchings";
 import { useBell, useFeed } from "./feed";
 import { explorer, Garden, Payout, Scale, Trace, useStrike } from "./instruments";
 import { dismiss, format, type Hint, hints, plate } from "./model";
+import { pairLabel } from "./session";
 import { preference, remember, useSound } from "./sound";
 import { Rankings, Trade, Withdrawal } from "./trading";
 import "./style.css";
@@ -42,6 +43,11 @@ export function App() {
 }
 
 function MarketPage() {
+  const [attempt, setAttempt] = useState(0);
+  return <MarketScreen key={attempt} retry={() => setAttempt((n) => n + 1)} />;
+}
+
+function MarketScreen({ retry }: { retry: () => void }) {
   const {
     session,
     tape,
@@ -53,11 +59,18 @@ function MarketPage() {
     age,
     frozen,
     unavailable,
-    retry,
   } = useFeed();
-  const account = useAccount(session, frozen, refresh);
-  const { muted, toggle } = useSound(observation, frozen);
   const m = observation?.market;
+  const live = useAccount(session, frozen, refresh, m);
+  // A reply may still arrive while disconnected. Let the journal advance,
+  // but keep the displayed account in sync with the frozen market.
+  const [held, hold] = useState<Account>();
+  useLayoutEffect(() => {
+    if (frozen && !held) hold(live);
+    if (!frozen && held) hold(undefined);
+  }, [frozen, held, live]);
+  const account = frozen && held ? held : live;
+  const { muted, toggle } = useSound(observation, frozen);
   useBell(session, account.device, frozen ? undefined : m);
   const strike = useStrike(frozen ? undefined : m);
   const vm = m && plate(m, now);
@@ -83,6 +96,7 @@ function MarketPage() {
   const show = (h: Hint) => account.ready && remaining.includes(h);
   const owner = account.device?.owner;
   const recorded = session?.mode === "recorded";
+  const pair = pairLabel(session?.feedAddress);
   const status = unavailable
     ? "Devnet unavailable"
     : !m
@@ -91,18 +105,14 @@ function MarketPage() {
         ? `Frozen · ${age}s ago`
         : recorded
           ? "Replay"
-          : session?.mode === "practice"
-            ? "Practice feed"
-            : "Live";
+          : vm?.paused
+            ? "Price feed paused"
+            : session?.mode === "practice"
+              ? "Practice feed"
+              : "Live";
   const disabled = !m || recorded || frozen;
   useTabTitle(disabled || !vm ? status : vm.tabTitle);
-  // The keeper may harvest a player before the next account scan. Keep the
-  // final open position for the result, even if a public scan was delayed.
-  const [finalPlayer, savePlayer] = useState(account.player);
-  useEffect(() => {
-    if (!vm?.result) savePlayer(account.player);
-  }, [account.player, vm?.result]);
-  const me = vm?.result && finalPlayer?.owner === owner ? finalPlayer : account.player;
+  const me = account.player;
   const garden =
     me && me.seasonId === m?.seasonId ? [me, ...players.filter((p) => p.owner !== owner)] : players;
   const last = account.last;
@@ -130,7 +140,7 @@ function MarketPage() {
           <Speaker mute={muted} />
           <span>{muted ? "Unmute" : "Mute"}</span>
         </button>
-        {account.pending ? (
+        {recorded ? null : account.pending ? (
           <strong className="balance">
             {account.cash?.stage === "rejoin"
               ? "DEW sent"
@@ -153,7 +163,7 @@ function MarketPage() {
                 ? "Return"
                 : "Play"}
             {!account.busy && !account.retrying && !account.cash?.cancelled && (
-              <small> +1,000&nbsp;DEW</small>
+              <small> +1,000&nbsp;DEW for new players</small>
             )}
           </button>
         )}
@@ -178,9 +188,9 @@ function MarketPage() {
                   </button>
                 </>
               ) : (
-                <b className={disabled ? "status paused" : "status"}>{status}</b>
+                <b className={disabled || vm?.paused ? "status paused" : "status"}>{status}</b>
               )}
-              <strong>SOL/USD</strong>
+              {pair && <strong>{pair}</strong>}
               <span>Season {m ? `№ ${m.seasonId.toString().padStart(3, "0")}` : "—"}</span>
             </div>
             <div className="phase">
@@ -223,7 +233,7 @@ function MarketPage() {
               </p>
             ) : show("scale") ? (
               <button type="button" className="hint" onClick={() => retire("scale")}>
-                Trade the gap between the marks ×
+                Trade the gap between now and expected ×
               </button>
             ) : null}
           </div>
@@ -245,24 +255,28 @@ function MarketPage() {
           />
           <div className="panel">
             <span>
-              Crank reads <b>{m?.seasonSamples.toString() ?? "—"}</b>
+              Fresh readings <b>{m?.seasonSamples.toString() ?? "—"}</b>
             </span>
             <span title="A lower bound if the opening was missed">
               New prices{" "}
               <b>{observation ? (observation.exact ? "" : "≥") + observation.changes : "—"}</b>
             </span>
-            <span>
-              Your network fees <b>0&nbsp;SOL</b>
-            </span>
-            <span>
-              Last trade <b>{account.lastTrade ?? "—"}</b>
-            </span>
+            {m && !recorded && (
+              <span>
+                Your network fees <b>0&nbsp;SOL</b>
+              </span>
+            )}
+            {!recorded && (
+              <span>
+                Last trade <b>{account.lastTrade ?? "—"}</b>
+              </span>
+            )}
             {session && (
               <a href={explorer(session.program)} target="_blank" rel="noreferrer">
                 Program ↗
               </a>
             )}
-            {last ? (
+            {recorded ? null : last ? (
               <a
                 href={
                   "https://explorer.solana.com/tx/" +
@@ -290,26 +304,35 @@ function MarketPage() {
               a pair always pays 1&nbsp;DEW.
             </p>
             <p>
-              The trace follows SOL/USD returns. Shaking now measures the season so far. Market
-              expects translates the pool price to the same scale. One basis point (bp) is 0.01%.
+              The trace follows {pair ?? "price"} returns. Shaking now measures the season so far.
+              Market expects translates the pool price to the same scale. One basis point (bp) is
+              0.01%.
             </p>
             <p>
               Trade for 90&nbsp;seconds. Then a random second from 90 to 119 decides the payout. At
-              the line{vm ? ` (${vm.line.toFixed(1)}\u00a0bp)` : ""}, both shares pay 0.50. The
-              quoted maximum assumes a full 1&nbsp;DEW per share. Buys and sales include a{" "}
-              {m ? format(m.config.feePpm * 100n) : "1"}% pool fee, with 1% price tolerance on the
-              quote you click.
+              the line{vm ? ` (${vm.line.toFixed(1)}\u00a0bp)` : ""}, both shares pay 0.50.
+              {m && (
+                <>
+                  {" "}
+                  A {format(m.config.feePpm * 100n)}% trading fee on buys and sales goes to the
+                  treasury.
+                </>
+              )}{" "}
+              Trades allow 1% price movement from the quote you click.
             </p>
             <p>
-              Solana devnet · DEW is a test token with no value. We fund the pool and run the
-              labelled bots. MagicBlock supplies the crank and price feed. Missing coverage or a
-              timed-out bell makes the season VOID.
+              Solana devnet · DEW is a test token with no value. New players receive 1,000 DEW when
+              sponsorship is available. We fund the pool and run the labelled bots. MagicBlock
+              supplies the crank and price feed. Missing coverage or a timed-out bell makes the
+              season VOID.
             </p>
           </details>
-          <Rankings session={session} m={m} owner={owner} />
-          <div>
-            <Withdrawal account={account} disabled={disabled} />
-          </div>
+          <Rankings session={session} m={m} owner={owner} frozen={frozen} />
+          {!recorded && (
+            <div>
+              <Withdrawal account={account} disabled={disabled} m={m} />
+            </div>
+          )}
         </div>
       </main>
       <footer>

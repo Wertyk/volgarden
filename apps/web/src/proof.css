@@ -60,6 +60,14 @@
 .proof td {
   padding: 8px 4px;
 }
+.proof table small,
+.proof time {
+  display: block;
+  font: 11px / 1.5 var(--figures);
+}
+.proof .failed {
+  color: var(--red);
+}
 .proof thead {
   background: #e8e4d1;
 }
@@ -115,21 +123,42 @@
   .proof-totals {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .proof tr > :nth-child(4),
-  .proof tr > :nth-child(5),
-  .proof tr > :nth-child(7) {
-    display: none;
+  .proof table,
+  .proof tbody {
+    display: block;
+  }
+  .proof thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .proof tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 2px solid;
+    padding-bottom: 12px;
+  }
+  .proof td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: var(--green);
+  }
+  .proof td:last-child {
+    text-align: left;
+  }
+  .proof .failed td[colspan] {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 550px) {
   .proof .sky {
     display: none;
   }
-  .proof table {
-    font-size: 11px;
-  }
   .proof-trace {
-    width: clamp(46px, 17vw, 86px);
+    width: 100%;
   }
   .proof th,
   .proof td {

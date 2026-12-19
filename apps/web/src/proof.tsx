@@ -1,15 +1,26 @@
 import { useState } from "react";
 import { Sky, Sprig } from "./etchings";
+import { pairLabel } from "./session";
 import "./proof.css";
 
-export interface Evidence {
+const defaultMarket = "CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt";
+const legacy = "Legacy opening without a recorded observation time";
+
+interface Check {
   season: number;
-  status: string;
+  checked_at?: string;
+  ring: "matched" | "overwritten" | "mismatch" | "unchecked";
   rpc: string;
   command: string;
   addresses: Record<string, string>;
   links: Record<string, string>;
   trust: string[];
+}
+
+export type Evidence = Verified | (Check & { status: "mismatch"; mismatches: string[] });
+
+export interface Verified extends Check {
+  status: "verified";
   metrics: {
     crank_reads: number;
     median_tick_slots: number | null;
@@ -20,7 +31,10 @@ export interface Evidence {
     player_network_lamports: string;
   };
   result: { bell: number; void_reason: number; storm_ppm: number };
-  inputs: { ticks: [slot: number, second: number, price: number, published: number][] };
+  inputs: {
+    opening: { last_tick_at?: number };
+    ticks: [slot: number, second: number, price: number, published: number][];
+  };
 }
 
 const files = import.meta.glob<Evidence>("../../../evidence/season-*.json", {
@@ -49,7 +63,7 @@ function estimate(ms?: number) {
   return ms === undefined ? null : <small>≈ {Math.round(ms)}&nbsp;ms</small>;
 }
 
-function Totals({ records }: { records: Evidence[] }) {
+function Totals({ records }: { records: Verified[] }) {
   // Pool the individual observations. A short season should not have as much
   // weight as a full one, and time between seasons is not a tick interval.
   const gaps: number[] = [];
@@ -114,7 +128,7 @@ function Totals({ records }: { records: Evidence[] }) {
   );
 }
 
-function Trace({ record }: { record: Evidence }) {
+function Trace({ record }: { record: Verified }) {
   const { ticks } = record.inputs;
   if (ticks.length < 2) return <>—</>;
   const prices = ticks.map((t) => t[2]);
@@ -143,14 +157,14 @@ function Ledger({ records }: { records: Evidence[] }) {
     <section>
       <h2>Settlement ledger</h2>
       <p>
-        Each trace shows SOL/USD on its own scale. The red mark is the last reading through the
-        closing second. VRF wait runs from the first request to the callback. Voids have no draw.
+        Each price trace uses its own scale. The red mark is the last reading through the closing
+        second. VRF wait runs from the first request to the callback. Voids have no draw.
       </p>
       <table>
         <thead>
           <tr>
             <th>Season</th>
-            <th>SOL/USD</th>
+            <th>Feed</th>
             <th>Reads</th>
             <th>
               Tick slots
@@ -173,27 +187,48 @@ function Ledger({ records }: { records: Evidence[] }) {
         </thead>
         <tbody>
           {records.map((r) => (
-            <tr key={r.season}>
-              <th scope="row">№ {r.season}</th>
+            <tr key={r.season} className={r.status === "mismatch" ? "failed" : undefined}>
+              <th scope="row">
+                № {r.season} · {r.status === "verified" ? "Verified" : "Failed"}
+                <small>Ring {r.ring}</small>
+                {r.checked_at ? (
+                  <time dateTime={r.checked_at}>
+                    {r.checked_at.replace("T", " ").replace("Z", " UTC")}
+                  </time>
+                ) : (
+                  <small>Check time unavailable</small>
+                )}
+              </th>
               <td>
-                <Trace record={r} />
+                {pairLabel(r.addresses.feed) ?? "—"}
+                {r.status === "verified" && <Trace record={r} />}
               </td>
-              <td>{r.metrics.crank_reads.toLocaleString("en-US")}</td>
-              <td>
-                {r.metrics.median_tick_slots ?? "—"} / {r.metrics.worst_tick_slots ?? "—"}
-              </td>
-              <td>{r.metrics.vrf_slots ?? "—"}</td>
-              <td>{r.result.void_reason ? "VOID" : `${r.result.bell}s`}</td>
-              <td>{units(BigInt(r.result.storm_ppm), 6)}</td>
-              <td>
-                <a
-                  href={r.links.settlement}
-                  aria-label={`Settlement for season ${r.season}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Explorer ↗
-                </a>
+              {r.status === "verified" ? (
+                <>
+                  <td data-label="Reads">{r.metrics.crank_reads.toLocaleString("en-US")}</td>
+                  <td data-label="Tick slots · median / worst">
+                    {r.metrics.median_tick_slots ?? "—"} / {r.metrics.worst_tick_slots ?? "—"}
+                  </td>
+                  <td data-label="VRF slots">{r.metrics.vrf_slots ?? "—"}</td>
+                  <td data-label="Bell">{r.result.void_reason ? "VOID" : `${r.result.bell}s`}</td>
+                  <td data-label="Storm DEW per share">{units(BigInt(r.result.storm_ppm), 6)}</td>
+                </>
+              ) : (
+                <td colSpan={5}>{r.mismatches.join(" · ")}</td>
+              )}
+              <td data-label="Settlement">
+                {r.links.settlement ? (
+                  <a
+                    href={r.links.settlement}
+                    aria-label={`Settlement for season ${r.season}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Explorer ↗
+                  </a>
+                ) : (
+                  "—"
+                )}
               </td>
             </tr>
           ))}
@@ -206,6 +241,8 @@ function Ledger({ records }: { records: Evidence[] }) {
 function Instructions({ records }: { records: Evidence[] }) {
   const [index, select] = useState(0);
   const record = records[index];
+  const trust = new Set(record.trust);
+  if (record.status === "verified" && record.inputs.opening.last_tick_at == null) trust.add(legacy);
   return (
     <section className="proof-notes">
       <div>
@@ -227,7 +264,7 @@ function Instructions({ records }: { records: Evidence[] }) {
         <code>{record.command}</code>
         <h3>What the check trusts</h3>
         <ul>
-          {record.trust.map((entry) => (
+          {Array.from(trust, (entry) => (
             <li key={entry}>{entry}</li>
           ))}
         </ul>
@@ -253,9 +290,10 @@ function Instructions({ records }: { records: Evidence[] }) {
 }
 
 export function Proof({ records }: { records: Evidence[] }) {
-  const verified = records
-    .filter((r) => r.status === "verified")
+  const checks = records
+    .filter((r) => r.addresses.market === defaultMarket)
     .sort((a, b) => b.season - a.season);
+  const verified = checks.filter((r) => r.status === "verified");
   return (
     <>
       <header>
@@ -275,19 +313,20 @@ export function Proof({ records }: { records: Evidence[] }) {
         </div>
         <p className="proof-intro">
           A price can jump and return before the next Solana base-layer slot. Both moves matter.
-          MagicBlock’s Ephemeral Rollup lets the on-chain crank read SOL/USD often enough to capture
-          them. The program squares each capped return and adds it to the season total.
+          MagicBlock’s Ephemeral Rollup lets the on-chain crank sample the feed between base-layer
+          slots. The program squares each capped return and adds it to the season total.
         </p>
-        {verified.length ? (
+        {checks.length ? (
           <>
             <Totals records={verified} />
             <p>
-              Each check counts fresh reads and replays trades, the draw and payouts down to the
-              last unit returned to the pool. Tick gaps are measured in rollup slots. Milliseconds
-              are estimates based on each season’s average slot duration.
+              Totals include verified seasons only. Each check counts fresh reads and replays
+              trades, the draw and payouts down to the last unit returned to the pool. Tick gaps are
+              measured in rollup slots. Milliseconds are estimates based on each season’s average
+              slot duration.
             </p>
-            <Ledger records={verified} />
-            <Instructions records={verified} />
+            <Ledger records={checks} />
+            <Instructions records={checks} />
           </>
         ) : (
           <p className="message">No verified seasons yet. Saved checks will appear here.</p>
@@ -295,6 +334,8 @@ export function Proof({ records }: { records: Evidence[] }) {
       </main>
       <footer>
         Solana devnet · MagicBlock Ephemeral Rollup <span>Test DEW has no monetary value.</span>
+        <a href="/THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+        {import.meta.env.PROD && <a href="/runtime-licenses.txt">Runtime licenses</a>}
       </footer>
     </>
   );

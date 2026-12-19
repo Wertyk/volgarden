@@ -10,9 +10,9 @@ import {
   refusalMessage,
   retryRead,
 } from "@volgarden/application";
-import { type PlayerView, PPM } from "@volgarden/domain";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { format } from "./model";
+import { hasPosition, type MarketView, MIN_TRADE, type PlayerView, PPM } from "@volgarden/domain";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { availableBalance, format } from "./model";
 import {
   type Device,
   Notice,
@@ -39,7 +39,7 @@ export const stages: Record<CashState["stage"], string> = {
   done: "Complete",
 };
 const interruptions: Record<CashState["stage"], string> = {
-  harvest: "We couldn't check your payouts. Wait for any open season to settle and try again.",
+  harvest: "We couldn't check your player and collect any settled payouts.",
   exit: "We couldn't confirm your exit from the rollup. Retry to check its status.",
   waiting: "Your player hasn't appeared on Solana yet. Try again in a moment.",
   withdraw: "Solana hasn't confirmed the payment. Retry to check the original transfer.",
@@ -116,6 +116,7 @@ async function finishWithdrawal(
     else await operation.start(request);
     return step;
   } catch (error) {
+    game.signal?.throwIfAborted();
     if (error instanceof GameError || error instanceof RetryNotice) {
       // Preserve the exact pending signature (if any) and the server's wait
       // across reloads. A definite refusal waits for the player's decision.
@@ -129,6 +130,8 @@ async function finishWithdrawal(
     if (error instanceof Notice) throw error;
     if (error instanceof Error && error.message.startsWith("Balance changed"))
       throw new Notice("Your balance changed. Check the original payment before trying again.");
+    if (step?.stage === "withdraw" && !step.pending)
+      throw new Notice("We couldn't prepare the payment. Retry or return to the garden.");
     throw new Notice(interruptions[step?.stage ?? "harvest"]);
   }
 }
@@ -139,12 +142,14 @@ export function useAccount(
   session: Session | undefined,
   frozen: boolean,
   refresh?: () => Promise<void>,
+  market?: MarketView,
 ) {
   const [device, setDevice] = useState<Device>();
   const [player, setPlayer] = useState<PlayerView>();
   const [cash, setCash] = useState<WithdrawalState>();
   const [busy, setBusy] = useState("");
-  const lock = useRef(false);
+  const lock = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => lock.current?.abort(), [session]);
   const restoring = useRef(false);
   const [problem, setProblem] = useState<Problem>();
   const error = problem?.message ?? "";
@@ -154,6 +159,8 @@ export function useAccount(
   const [lastTrade, setLastTrade] = useState<string>();
   const pending = !!cash && cash.stage !== "done";
   const ready = !!player && !pending;
+  const available = player && market ? availableBalance(market, player) : player?.balance;
+  const depleted = player && !pending && !hasPosition(player) && player.balance < MIN_TRADE;
   useEffect(() => {
     let cancelled = false;
     setPlayer(undefined);
@@ -210,29 +217,46 @@ export function useAccount(
     };
   }, [device, ready, frozen, busy]);
 
-  async function run(label: string, job: () => Promise<void>, failure: string) {
-    if (lock.current || frozen || session?.mode === "recorded") return;
+  async function run(label: string, job: (signal: AbortSignal) => Promise<void>, failure: string) {
+    if (lock.current || frozen || !session || session.mode === "recorded") return;
     restoring.current = false;
-    lock.current = true;
+    const task = new AbortController();
+    lock.current = task;
     setProblem(undefined);
     setReceipt(undefined);
     setBusy(label);
     try {
-      await job();
+      await job(task.signal);
       return true;
     } catch (e) {
       setProblem(describe(e, failure));
       return false;
     } finally {
-      lock.current = false;
+      lock.current = null;
       setBusy("");
     }
   }
-  const play = () =>
+  const play = (restart = false) =>
     run(
       "Creating your browser key…",
-      async () => {
-        const account = device ?? (await session?.device(true, setLast));
+      async (signal) => {
+        let account = device;
+        if (restart) {
+          if (!device || !depleted) return;
+          const current: WithdrawalState | undefined = await device.journal.load();
+          if (current && current.stage !== "done") {
+            setCash(current);
+            setProblem(current.problem);
+            return;
+          }
+          signal.throwIfAborted();
+          account = await session?.device({ replace: device.owner }, setLast);
+          if (!account) throw Error();
+          setPlayer(undefined);
+          setCash(undefined);
+          setLast(undefined);
+          setLastTrade(undefined);
+        } else account ??= await session?.device(true, setLast);
         if (!account) throw Error();
         setDevice(account);
         const saved: WithdrawalState | undefined = await account.journal.load();
@@ -243,13 +267,13 @@ export function useAccount(
         }
         // A lost join reply can hide a successful send. Only look up the player
         // on this timer, even if the base RPC still reports a missing account.
-        if (problem?.code === "player") {
+        if (!restart && problem?.code === "player") {
           setBusy(progress.checking);
           setPlayer(await restorePlayer(account));
           return;
         }
         let checking = true;
-        const p = await new JoinGame(account.game)
+        const p = await new JoinGame({ ...account.game, signal })
           .run(account.owner, (step) => {
             checking = step === "checking";
             setBusy(progress[step]);
@@ -263,11 +287,11 @@ export function useAccount(
   const trade = (intent: Intent, season: bigint, displayedOut: bigint) =>
     run(
       "Confirming trade…",
-      async () => {
+      async (signal) => {
         if (!device || !ready || !session) return;
         const { game, owner } = device;
         const minOut = (displayedOut * (PPM - tolerance)) / PPM;
-        const result = await new PlaceTrade(game, session.time).run(
+        const result = await new PlaceTrade({ ...game, signal }, session.time).run(
           owner,
           { ...intent, minOut },
           tolerance,
@@ -299,16 +323,18 @@ export function useAccount(
   const withdraw = (request: CashRequest, cancel = false) =>
     run(
       "Checking withdrawal…",
-      async () => {
+      async (signal) => {
         if (!device || !session) return;
-        const { game, owner } = device;
+        const { owner } = device;
+        const game = { ...device.game, signal };
         if (!pending) {
           if (!device.validAddress(request.destination))
             throw new Notice("Enter a valid Solana address.");
-          if (!player || request.amount <= 0n || request.amount > player.balance)
+          if (available === undefined || request.amount <= 0n || request.amount > available)
             throw new Notice("Enter an amount within your balance, up to six decimal places.");
         }
         const resume = async () => {
+          signal.throwIfAborted();
           const cancelAndReturn = async () => {
             const cancelled = await new CashOut(game, device.journal).cancel(request.id);
             setPlayer(undefined);
@@ -319,7 +345,7 @@ export function useAccount(
           if (cancel) return cancelAndReturn();
           let completed: WithdrawalState | undefined;
           try {
-            completed = await finishWithdrawal(device, request, pending, (state) => {
+            completed = await finishWithdrawal({ ...device, game }, request, pending, (state) => {
               setCash(state);
               setBusy(`${stages[state.stage]}…`);
             });
@@ -367,7 +393,9 @@ export function useAccount(
     refusal: problem?.code,
     cash,
     pending,
-    play,
+    available,
+    play: () => play(),
+    restart: depleted ? () => play(true) : undefined,
     trade,
     withdraw,
     receipt,

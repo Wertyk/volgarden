@@ -66,7 +66,7 @@ export async function findPayment(
 
 // Store a structured clone of the non-extractable CryptoKeyPair. Two tabs racing
 // to join must observe the same key, so check and insert in one transaction.
-export async function keyFor(market: string, create: boolean) {
+export async function keyFor(market: string, create: boolean | { replace: string }) {
   const candidate = create ? (await generateKeyPairSigner(false)).keyPair : undefined;
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open("volgarden", 1);
@@ -79,10 +79,24 @@ export async function keyFor(market: string, create: boolean) {
       const tx = db.transaction("devices", create ? "readwrite" : "readonly");
       const store = tx.objectStore("devices");
       const req = store.get(market);
+      let active: CryptoKeyPair | undefined;
       req.onsuccess = () => {
+        active = req.result ?? candidate;
         if (!req.result && candidate) store.add(candidate, market);
+        if (req.result && typeof create === "object") {
+          // Keep the old key under its owner, alongside its separate cash
+          // journal. A second tab replacing the same owner reuses the winner.
+          const archive = [market, create.replace];
+          const prior = store.getKey(archive);
+          prior.onsuccess = () => {
+            if (prior.result) return;
+            store.add(req.result, archive);
+            store.put(candidate, market);
+            active = candidate;
+          };
+        }
       };
-      tx.oncomplete = () => resolve(req.result ?? candidate);
+      tx.oncomplete = () => resolve(active);
       tx.onabort = () => reject(tx.error);
     });
   } finally {

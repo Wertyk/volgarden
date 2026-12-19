@@ -105,9 +105,7 @@ it("retries configuration before falling back to the read-only captured stream",
     "/season.json",
   ]);
   expect(screen.queryByText("Live")).toBeNull();
-  expect((screen.getAllByRole("button", { name: /^Play/ })[0] as HTMLButtonElement).disabled).toBe(
-    true,
-  );
+  expect(screen.queryByRole("button", { name: /^Play/ })).toBeNull();
   expect(await screen.findAllByText("bot")).toHaveLength(8);
 });
 
@@ -535,4 +533,94 @@ it("opens the proof without a live market connection", async () => {
   render(<App />);
   expect(await screen.findByRole("heading", { name: /Season evidence/i })).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
+});
+
+it("M3-24 shares one frame loop and paints only visible canvases", async () => {
+  const { fakeSession, sample } = await import("./fake");
+  const { Garden } = await import("./instruments");
+  const { observe } = await import("./model");
+  const players = await fakeSession("live").positions();
+  const m = sample(400);
+  const tape = { current: observe(undefined, m) };
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", (paint: FrameRequestCallback) => {
+    frames.set(++id, paint);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key));
+  const frame = () => {
+    const painting = [...frames.values()];
+    frames.clear();
+    for (const paint of painting) paint(0);
+  };
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const visibility = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        visibility.set(element, this.callback);
+      }
+      disconnect() {}
+      unobserve(element: Element) {
+        visibility.delete(element);
+      }
+    },
+  );
+  vi.stubGlobal("Path2D", class {});
+  const painted = new Set<HTMLCanvasElement>();
+  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 50, 80),
+  );
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    return new Proxy(
+      { clearRect: () => painted.add(this) },
+      {
+        get: (target, key) => Reflect.get(target, key) ?? (() => {}),
+      },
+    ) as unknown as CanvasRenderingContext2D;
+  });
+  const view = render(<Garden m={m} tape={tape} players={players} scanFailed={false} />);
+  const plants = view.container.querySelectorAll<HTMLCanvasElement>(".plant canvas");
+  function intersect(target: Element, isIntersecting: boolean) {
+    visibility.get(target)?.(
+      [{ target, isIntersecting } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  }
+  for (const canvas of view.container.querySelectorAll("canvas"))
+    intersect(canvas, canvas !== plants[0]);
+  expect(frames.size).toBe(1);
+  frame();
+  expect(painted.has(plants[0])).toBe(false);
+  expect(painted.has(plants[1])).toBe(true);
+  painted.clear();
+  hidden.mockReturnValue(true);
+  fireEvent(document, new Event("visibilitychange"));
+  tape.current = observe(tape.current, sample(401));
+  intersect(plants[0], true);
+  frame();
+  expect(painted.size).toBe(0);
+  hidden.mockReturnValue(false);
+  fireEvent(document, new Event("visibilitychange"));
+  frame();
+  expect(painted.has(plants[0])).toBe(true);
+  view.unmount();
+  expect(frames.size).toBe(0);
 });

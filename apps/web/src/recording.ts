@@ -10,15 +10,17 @@ interface Entry {
   patches: [number, Checkpoint][];
   positions?: PlayerView[];
 }
-export interface Recording extends Label {
+type RecordingLabel = Label & Pick<Session, "feedAddress">;
+export interface Recording extends RecordingLabel {
   version: 1;
   entries: Entry[];
 }
-export function capture(label: Label) {
+export function capture(label: RecordingLabel) {
   const data: Recording = {
     version: 1,
     program: label.program,
     market: label.market,
+    feedAddress: label.feedAddress,
     bots: label.bots,
     entries: [],
   };
@@ -35,32 +37,98 @@ export function capture(label: Label) {
         if (cp.price !== previous[i]?.price || cp.sumSq !== previous[i]?.sumSq)
           patches.push([i, cp]);
       });
-      data.entries.push({ ms, slot, market, patches, positions });
+      const entry = { ms, slot, market, patches, positions };
+      data.entries.push(entry);
       previous = checkpoints;
+      return entry;
     },
   };
 }
-// Do not publish a partial season after a reconnect or a missed callback.
-// seasonSamples stops at the lock's end, but meter.samples still drives the pen.
-export function recordSeason(label: Label) {
+// The live endpoint emits one JSON data line per event. Fetch chunks can
+// split a frame anywhere or contain several events from different generations.
+export function botEvents(label: Label) {
+  let pending = "";
+  return (chunk: string) => {
+    const events = (pending + chunk).split(/\r?\n\r?\n/);
+    pending = events.pop() ?? "";
+    for (const event of events) {
+      const match = /^event: bots\r?\ndata: (.+)$/.exec(event);
+      if (!match) continue;
+      for (const { owner, name } of JSON.parse(match[1])) {
+        if (owner && name && !label.bots.some((bot) => bot.owner === owner))
+          label.bots.push({ owner, name });
+      }
+    }
+  };
+}
+
+// Trades and repeated snapshots cannot fill a gap between actual samples.
+// meter.samples keeps advancing through the draw after seasonSamples stops.
+interface Coverage {
+  last?: Entry;
+  gap: number;
+  missed: bigint;
+}
+
+const initial: Coverage = { gap: 0, missed: 0n };
+function measure(coverage: Coverage, entry: Entry): Coverage {
+  const last = coverage.last ?? entry;
+  const advance = entry.market.meter.samples - last.market.meter.samples;
+  // A reconnect may deliver widely separated on-chain samples in one batch.
+  const seconds = Number(entry.market.lastAt - last.market.lastAt);
+  return {
+    last: advance > 0n ? entry : last,
+    gap: Math.max(coverage.gap, entry.ms - last.ms, seconds > 2 ? seconds * 1000 : 0),
+    missed: coverage.missed + (advance > 1n ? advance - 1n : 0n),
+  };
+}
+
+export function recordSeason(label: RecordingLabel, existing?: Recording, warn = console.warn) {
+  const best = existing?.entries.reduce(measure, initial);
+  let coverage = initial;
   let log: ReturnType<typeof capture> | undefined;
   let start = 0;
   let drew = false;
+  let season: bigint | undefined;
   return (snapshot: Snapshot, now: number, positions?: PlayerView[]) => {
     const { market, slot } = snapshot;
-    if (log?.data.entries[0].market.seasonId !== market.seasonId) {
-      if (market.phase !== "live" || market.lastAt !== market.openedAt) return;
+    const skip = (reason: string) =>
+      warn(`Season ${market.seasonId}: ${reason}. Waiting for the next season.`);
+    if (season !== market.seasonId) {
+      season = market.seasonId;
+      log = undefined;
+      if (market.phase === "idle") return;
+      if (
+        market.phase !== "live" ||
+        market.lastAt !== market.openedAt ||
+        market.seasonSamples !== 0n
+      ) {
+        skip("missed opening with zero samples");
+        return;
+      }
       log = capture(label);
+      coverage = initial;
       start = now;
       drew = false;
     }
+    if (!log) return;
     const results = market.results.filter((r) => r.seasonId === market.seasonId);
-    log.append({ market: { ...market, results }, slot }, now - start, positions);
+    const entry = log.append({ market: { ...market, results }, slot }, now - start, positions);
+    coverage = measure(coverage, entry);
+    const { gap, missed } = coverage;
+    if (gap > 2000) {
+      skip(`sample gap of ${gap} ms exceeds 2 s`);
+      log = undefined;
+      return;
+    }
     if (market.phase === "drawing") drew = true;
     if (market.phase !== "idle") return;
-    const complete = drew && results.length && !results[0].void ? log.data : undefined;
+    const { data } = log;
     log = undefined;
-    return complete;
+    if (!drew || !results.length || results[0].void) skip("missing draw or valid settlement");
+    else if (best && (missed > best.missed || gap > best.gap))
+      skip(`existing recording is better (new gap ${gap} ms, ${missed} missed samples)`);
+    else return data;
   };
 }
 
@@ -133,6 +201,7 @@ export function replay(log: Recording): Session {
   return {
     program: log.program,
     market: log.market,
+    feedAddress: log.feedAddress,
     bots: log.bots,
     mode: "recorded",
     time: new ChainTime(),

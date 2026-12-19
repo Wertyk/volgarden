@@ -493,12 +493,33 @@ def draw(e, elapsed, meter, requests, k, pool):
                 sum_sq=meter.sum_sq, samples=len(meter.ticks), collateral=pool.collateral)
 
 
-def compare_account(market, season, opening, meter, requests, result, pool):
+def report(season, events, addresses, rpc):
+    explorer = "https://explorer.solana.com"
+    cluster = "?cluster=custom&customUrl=" + urllib.parse.quote(rpc, safe="")
+    links = {key: f"{explorer}/address/{value}" + (
+        "?cluster=devnet" if key in ("program", "admin", "mint") else cluster)
+        for key, value in addresses.items()}
+    transactions = {"SeasonOpened": "opening", "SeasonSettled": "settlement"}
+    for event in events:
+        key = transactions.get(event["name"])
+        if key:
+            links[key] = f"{explorer}/tx/{event['signature']}{cluster}"
+    command = ["python3", "-I", "scripts/verify.py", "--season", str(season)]
+    if addresses["market"] != DEFAULT_MARKET:
+        command.extend(["--market", addresses["market"]])
+    if rpc != DEFAULT_RPC:
+        command.extend(["--rpc", rpc])
+    return dict(season=season, rpc=rpc, addresses=addresses, ring="unchecked",
+                command=shlex.join(command + ["--save"]), trust=TRUST.copy(), links=links)
+
+
+def compare_account(market, season, opening, meter, requests, result, pool, proof):
     row = market.results[season % 32]
     stored = row["season_id"]
     if season < stored <= market.latest and (stored - season) % 32 == 0:
-        ring = "overwritten"
+        proof["ring"] = "overwritten"
     else:
+        proof["ring"] = "mismatch"
         equal("Market.season_id", stored, season)
         for key in ("k", "bell", "v", "storm_ppm", "void", "void_reason"):
             equal("Market." + key, row[key], result[key])
@@ -506,7 +527,7 @@ def compare_account(market, season, opening, meter, requests, result, pool):
         equal("Market.escrow", row["escrow"], pool.escrow if pool.positions else 0)
         if pool.positions:
             raise Incomplete(f"{len(pool.positions)} harvest(s) still pending on chain")
-        ring = "matched"
+        proof["ring"] = "matched"
     require(not pool.positions, "missing harvest after ring overwrite")
     if market.idle and season == market.latest:
         equal("Market.opened_at", market.opened, opening["at"])
@@ -516,22 +537,22 @@ def compare_account(market, season, opening, meter, requests, result, pool):
         equal("Market.covered_seconds", market.covered, meter.covered)
         for i, checkpoint in enumerate(meter.checkpoints):
             equal(f"Market.checkpoints[{i}]", market.checkpoints[i], checkpoint)
-    return ring
 
 
-def replay(season, events, market, rpc):
+def replay(season, events, market, rpc, proof=None):
+    if proof is None:
+        proof = report(season, events, market.addresses, rpc)
     if not events:
         raise Incomplete("no retained transactions")
     opening = events[0]
     equal("first event", opening["name"], "SeasonOpened")
     start = opening["at"]
     equal("opened_at", opening["opened_at"], start)
-    trust = TRUST.copy()
     if "last_tick_at" in opening:
         require(start - opening["last_tick_at"] in (0, 1), "invalid opening tick time")
         fresh(opening["last_tick_at"], opening["previous_price"], opening["published_at"])
     else:
-        trust.append("Legacy opening without a recorded observation time")
+        proof["trust"].append("Legacy opening without a recorded observation time")
     require(opening["measured_seconds"] >= 300, "opening during warmup")
     require(1 <= opening["rate_window"] <= 1800, "invalid rate_window")
     require(opening["strike_mul_ppm"] > 0, "invalid strike_mul_ppm")
@@ -584,7 +605,7 @@ def replay(season, events, market, rpc):
         except Failure as exc:
             raise Failure(f"{name} at slot {slot}: {exc}") from exc
     require(settlement is not None, "missing SeasonSettled")
-    ring = compare_account(market, season, opening, meter, requests, result, pool)
+    compare_account(market, season, opening, meter, requests, result, pool, proof)
     require(pool.escrow <= len(harvests), "excess dust")
     equal("collateral distribution", result["pool"] + pool.paid + pool.escrow, pool.collateral)
     result.update(paid=pool.paid, dust=pool.escrow)
@@ -601,25 +622,12 @@ def replay(season, events, market, rpc):
                    estimated_median_tick_ms=round(ms * median) if ms and gaps else None,
                    estimated_worst_tick_ms=round(ms * worst) if ms and gaps else None,
                    trade_fee_units=str(pool.fees), player_network_lamports=str(sum(fees.values())))
-    explorer = "https://explorer.solana.com"
-    cluster = "?cluster=custom&customUrl=" + urllib.parse.quote(rpc, safe="")
-    links = {key: f"{explorer}/address/{value}" + (
-        "?cluster=devnet" if key in ("program", "admin", "mint") else cluster)
-        for key, value in market.addresses.items()}
-    for key, event in (("opening", opening), ("settlement", settlement)):
-        links[key] = f"{explorer}/tx/{event['signature']}{cluster}"
     inputs = dict(opening=opening, tick_columns=["slot", "second", "price", "publish_time"],
                   ticks=meter.ticks, trades=trades, requests=requests,
                   settlement=dict(settlement, randomness=settlement["randomness"].hex()),
                   harvests=harvests)
-    command = ["python3", "-I", "scripts/verify.py", "--season", str(season)]
-    if market.addresses["market"] != DEFAULT_MARKET:
-        command.extend(["--market", market.addresses["market"]])
-    if rpc != DEFAULT_RPC:
-        command.extend(["--rpc", rpc])
-    return dict(status="verified", season=season, rpc=rpc, addresses=market.addresses, ring=ring,
-                command=shlex.join(command + ["--save"]),
-                trust=trust, metrics=metrics, links=links, result=result, inputs=inputs)
+    proof.update(status="verified", metrics=metrics, result=result, inputs=inputs)
+    return proof
 
 
 def collect(rpc, address, seasons):
@@ -694,8 +702,15 @@ def collect(rpc, address, seasons):
 
 
 def save(proof):
-    dest = Path("evidence") / f"season-{proof['season']}.json"
-    dest.parent.mkdir(exist_ok=True)
+    folder = Path("evidence")
+    address = proof["addresses"]["market"]
+    if address != DEFAULT_MARKET:
+        if len(unbase58(address)) != 32:
+            raise ValueError("invalid market address")
+        folder /= address
+    dest = folder / f"season-{proof['season']}.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    proof["checked_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with tempfile.NamedTemporaryFile("w", dir=dest.parent, suffix=".tmp",
                                      encoding="utf-8", delete=False) as out:
         json.dump(proof, out, ensure_ascii=False, separators=(",", ":"))
@@ -720,24 +735,40 @@ def snapshot(rpc, address, seasons, market):
     raise Incomplete("harvests still changing the result ring")
 
 
+def mismatch(proof, error, persist):
+    proof.update(status="mismatch", mismatches=[str(error)])
+    saved = f" → {save(proof)}" if persist else ""
+    print(f"Season {proof['season']} FAIL: {error}{saved}")
+    return 1
+
+
 def verify(args):
     rpc = Rpc(args.rpc)
-    market = Market.load(rpc, args.market)
-    latest = market.latest
-    if args.season:
-        if args.season > latest:
-            raise Incomplete(f"season {args.season} has not settled")
-        seasons = [args.season]
-    else:
-        if latest < 1:
-            raise Incomplete("no settled seasons")
-        seasons = list(range(max(1, latest - args.last + 1), latest + 1))
-    print(f"Reading seasons {seasons[0]}–{seasons[-1]} from {args.rpc}", flush=True)
-    market, history = snapshot(rpc, args.market, seasons, market)
+    seasons = [args.season] if args.season else []
+    addresses = dict(program=PROGRAM, market=args.market)
+    try:
+        market = Market.load(rpc, args.market)
+        addresses = market.addresses
+        latest = market.latest
+        if args.season:
+            if args.season > latest:
+                raise Incomplete(f"season {args.season} has not settled")
+        else:
+            if latest < 1:
+                raise Incomplete("no settled seasons")
+            seasons = list(range(max(1, latest - args.last + 1), latest + 1))
+        print(f"Reading seasons {seasons[0]}–{seasons[-1]} from {args.rpc}", flush=True)
+        market, history = snapshot(rpc, args.market, seasons, market)
+    except Failure as exc:
+        # A failed shared scan cannot identify which season contradicted the logs.
+        if len(seasons) != 1:
+            raise
+        return mismatch(report(seasons[0], [], addresses, args.rpc), exc, args.save)
     status = 0
     for season in seasons:
+        proof = report(season, history[season], market.addresses, args.rpc)
         try:
-            proof = replay(season, history[season], market, args.rpc)
+            replay(season, history[season], market, args.rpc, proof)
             r, m = proof["result"], proof["metrics"]
             for note in proof["trust"][len(TRUST):]:
                 print(f"Season {season}: {note}")
@@ -751,8 +782,7 @@ def verify(args):
             print(f"Season {season} VERIFIED · {m['crank_reads']} reads{timing} · {draw_text} · "
                   f"Storm {r['storm_ppm']} ppm · dust {r['dust']} · ring {proof['ring']}{saved}")
         except Failure as exc:
-            print(f"Season {season} FAIL: {exc}")
-            status = 1
+            status = mismatch(proof, exc, args.save)
         except Incomplete as exc:
             print(f"Season {season} INCOMPLETE HISTORY: {exc}")
             status = status or 2
@@ -767,7 +797,7 @@ def main():
     group.add_argument("--last", type=int, help="up to this many latest settled seasons")
     parser.add_argument("--market", default=DEFAULT_MARKET)
     parser.add_argument("--rpc", default=DEFAULT_RPC)
-    parser.add_argument("--save", action="store_true", help="write verified seasons to evidence/")
+    parser.add_argument("--save", action="store_true", help="write finished checks to evidence/")
     args = parser.parse_args()
     if (args.season if args.season is not None else args.last) < 1:
         parser.error("season and count must be positive")

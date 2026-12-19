@@ -2,6 +2,7 @@ import { refusalMessage } from "@volgarden/application";
 import {
   hasPosition,
   impliedRate,
+  isFresh,
   MAX_U64,
   type MarketView,
   max,
@@ -13,12 +14,14 @@ import {
   phaseAt,
   positionValue,
   quoteBuy,
+  quoteHarvest,
   quoteSell,
   realisedRate,
   SEASON_SECONDS,
   type SeasonResultView,
   SHARE,
   type Side,
+  settlementDeadline,
   sigmaBps,
   stormPricePpm,
   strike,
@@ -100,6 +103,17 @@ function seasonReport(result: SeasonResultView, line: number) {
   return `It shook ${actual} — the line was ${line.toFixed(1)}. Storm pays ${storm}, Calm ${calm}.`;
 }
 
+// An uncovered current second can still get its first tick. Once filled,
+// it has already been counted in coveredSeconds.
+function missingCoverage(m: MarketView) {
+  const used = max(BigInt(m.filled), m.lastAt - m.openedAt);
+  return m.phase !== "idle" && BigInt(m.coveredSeconds) + max(0n, SEASON_SECONDS - used) < 100n;
+}
+
+export function voidPending(m: MarketView) {
+  return m.phase !== "idle" && (missingCoverage(m) || m.lastAt >= settlementDeadline(m));
+}
+
 export function plate(m: MarketView, now = m.lastAt) {
   const { phase, secondsLeft } = phaseAt(m, now);
   const result = m.results.find((r) => r.seasonId === m.seasonId);
@@ -114,7 +128,15 @@ export function plate(m: MarketView, now = m.lastAt) {
   const expected = idle || implied === null ? null : sigmaBps(implied);
   const line = sigmaBps(k);
   const ratio = (real ?? 0) / line;
-  const projected = result?.stormPpm ?? (measured ? payoutPpm(rate, k).stormPpm : null);
+  const voided = result?.void ?? voidPending(m);
+  const projected = voided
+    ? PPM / 2n
+    : (result?.stormPpm ?? (measured ? payoutPpm(rate, k).stormPpm : null));
+  const paused =
+    !m.meter.samples ||
+    m.meter.prevPrice <= 0n ||
+    m.lastAt - m.meter.lastTickAt > 1n ||
+    !isFresh(m.lastAt, m.meter.publishedAt);
   let title: string;
   switch (phase) {
     case "trading":
@@ -132,17 +154,27 @@ export function plate(m: MarketView, now = m.lastAt) {
     case "idle":
       title = "Between seasons";
   }
+  if (!result && voided && phase !== "trading") title = "Awaiting settlement";
   let tabTitle = title;
   if (result) tabTitle = result.void ? "VOID" : "Season settled";
   else if (phase === "trading") tabTitle = `${secondsLeft}s left`;
-  else if (phase === "locked" && secondsLeft) tabTitle = `Closed · ${secondsLeft}s to draw`;
+  else if (phase === "locked" && secondsLeft && !voided)
+    tabTitle = `Closed · ${secondsLeft}s to draw`;
   return {
     phase,
     title,
     tabTitle,
     secondsLeft: Number(secondsLeft),
     result,
-    report: result ? seasonReport(result, line) : null,
+    paused,
+    voided,
+    report: result
+      ? seasonReport(result, line)
+      : voided
+        ? missingCoverage(m)
+          ? "Too many prices are missing, so both sides will pay 0.50."
+          : "The bell timed out, so both sides will pay 0.50."
+        : null,
     real,
     expected,
     line,
@@ -173,9 +205,14 @@ export function card(
       : (out * (side === "storm" ? share : PPM - share)) / PPM;
   return { price, label, out, atBell, reason: quote.ok ? null : refusalMessage(quote.error) };
 }
+export function availableBalance(m: MarketView, player: PlayerView) {
+  const result = m.results.find((r) => r.seasonId === player.seasonId);
+  const harvest = quoteHarvest(player, result, m.treasury);
+  return harvest.ok ? harvest.balance : player.balance;
+}
+
 export function holding(m: MarketView, player: PlayerView, now = m.lastAt) {
   const result = m.results.find((r) => r.seasonId === player.seasonId);
-  const value = positionValue(player, result?.stormPpm ?? m);
   const sells = sides
     .filter((side) => player[side] > 0n)
     .map((side) => ({
@@ -183,11 +220,17 @@ export function holding(m: MarketView, player: PlayerView, now = m.lastAt) {
       shares: player[side],
       quote: quoteSell(m, player, now, side, player[side]),
     }));
-  return { value, profit: seasonProfit(player, value), sells, settled: !!result };
+  const fixed = !result && player.seasonId === m.seasonId && voidPending(m);
+  const pool = !result && !fixed && sells.some(({ quote }) => !quote.ok);
+  const value =
+    result || fixed || pool
+      ? positionValue(player, result?.stormPpm ?? (fixed ? PPM / 2n : m))
+      : sells.reduce((sum, { quote }) => sum + (quote.ok ? quote.out : 0n), 0n);
+  return { value, profit: seasonProfit(player, value), sells, settled: !!result, pool, fixed };
 }
 
 export function plants(m: MarketView, players: PlayerView[], owner?: string) {
-  const result = plate(m).result;
+  const { result, voided } = plate(m);
   return players
     .filter((p) => p.seasonId === m.seasonId && hasPosition(p))
     .sort((a, b) =>
@@ -198,7 +241,7 @@ export function plants(m: MarketView, players: PlayerView[], owner?: string) {
         .filter((s) => p[s] > 0n)
         .map((side) => {
           const shares = p[side];
-          const q = result?.stormPpm ?? stormPricePpm(m);
+          const q = result?.stormPpm ?? (voided ? PPM / 2n : stormPricePpm(m));
           const value = (shares * (side === "storm" ? q : PPM - q)) / PPM;
           return {
             id: p.owner + side,
@@ -263,8 +306,24 @@ export function observe(previous: Observation | undefined, m: MarketView): Obser
     return { ...previous, market: m, points };
   }
   if (m.seasonSamples === last.seasonSamples) return { ...previous, market: m };
-  const skipped = m.meter.samples - last.meter.samples !== m.seasonSamples - last.seasonSamples;
-  if (skipped || m.meter.lastTickAt >= m.openedAt + SEASON_SECONDS) return observe(undefined, m);
+  const delta = m.seasonSamples - last.seasonSamples;
+  if (
+    m.meter.samples - last.meter.samples !== delta ||
+    m.meter.lastTickAt >= m.openedAt + SEASON_SECONDS
+  )
+    return observe(undefined, m);
+  const changes = previous.changes + (m.meter.priceChanges - last.meter.priceChanges);
+  if (delta > 1n || m.meter.lastTickAt - last.meter.lastTickAt > 1n) {
+    // The last observed second may have been incomplete. Replace it and
+    // the gap with checkpoints, preserving the earlier high-frequency trace.
+    const from = last.filled - 1;
+    const restored = observe(undefined, m);
+    const points = [
+      ...previous.points.filter((p) => p.second < from),
+      ...restored.points.filter((p) => p.second >= from),
+    ];
+    return { ...restored, points, changes, exact: previous.exact };
+  }
   const within = m.meter.lastTickAt === last.meter.lastTickAt ? previous.within + 1 : 0;
   const second = Number(m.meter.lastTickAt - m.openedAt) + Math.min(0.98, within / 10);
   const point = {
@@ -274,7 +333,7 @@ export function observe(previous: Observation | undefined, m: MarketView): Obser
   };
   return {
     market: m,
-    changes: previous.changes + (m.meter.priceChanges - last.meter.priceChanges),
+    changes,
     points: [...previous.points, point],
     within,
     exact: previous.exact,

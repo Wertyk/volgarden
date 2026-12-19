@@ -1,7 +1,7 @@
 import { CashOut, JoinGame } from "@volgarden/application";
 import { PPM, SHARE } from "@volgarden/domain";
 import { describe, expect, it, vi } from "vitest";
-import { deflection, drawingSecond, stormStrength } from "./drawing";
+import { deflection, drawingSecond, drawStrip, stormStrength } from "./drawing";
 import { fakeSession, sample } from "./fake";
 import {
   amountOf,
@@ -290,3 +290,40 @@ it.each(["storm", "calm"] as const)(
     ).resolves.toMatchObject({ out: after.out });
   },
 );
+
+it("M3-04 rebuilds missing seconds from checkpoints after a gap", () => {
+  const start = sample(105);
+  const end = sample(705);
+  const before = observe(undefined, start);
+  const after = observe(before, end);
+  expect(after.points).toEqual(observe(undefined, end).points);
+  expect(after.changes).toBe(before.changes + end.meter.priceChanges - start.meter.priceChanges);
+  expect(observe(after, sample(706)).points.at(-1)?.checkpoint).toBe(false);
+});
+
+it("M3-18 draws the bell after its last fractional move", async () => {
+  const { market } = await fakeSession("result").feed.snapshot();
+  const marker = vi.fn();
+  const pen = new Proxy(
+    { translate: marker },
+    {
+      get: (target, key) => Reflect.get(target, key) ?? (() => {}),
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal("Path2D", class {});
+  try {
+    drawStrip(pen, 1200, 100, observe(undefined, market), true, 0);
+    expect(marker).toHaveBeenLastCalledWith((market.results[0].bell + 1) * 10, 0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("M3-04 preserves ticks before the interrupted second", () => {
+  const prior = observe(observe(undefined, sample(55)), sample(56));
+  let live = prior;
+  for (let i = 57; i <= 106; i++) live = observe(live, sample(i));
+  const trace = observe(live, sample(707));
+  expect(trace.points.slice(0, prior.points.length)).toEqual(prior.points);
+  expect(trace.points.at(-1)).toEqual(observe(undefined, sample(707)).points.at(-1));
+});

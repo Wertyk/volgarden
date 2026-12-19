@@ -9,6 +9,13 @@ import type {
   PlayerStore,
 } from "@volgarden/application";
 
+export const solUsd = "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu";
+const pairs = new Map([[solUsd, "SOL/USD"]]);
+export function pairLabel(address?: string) {
+  if (!address) return;
+  return pairs.get(address) ?? `${address.slice(0, 4)}…${address.slice(-4)}`;
+}
+
 export interface TransactionLink {
   signature: string;
   layer: "base" | "rollup";
@@ -36,13 +43,17 @@ export interface Label {
 }
 export interface Session extends Label {
   mode: "live" | "recorded" | "practice";
+  feedAddress?: string;
   rollupRpc?: string;
   time: ChainTime;
   clock: Clock;
   feed: MarketFeed;
   positions: PlayerStore["openPositions"];
   ranks?: Leaderboard;
-  device: (create: boolean, sent?: (link: TransactionLink) => void) => Promise<Device | undefined>;
+  device: (
+    create: boolean | { replace: string },
+    sent?: (link: TransactionLink) => void,
+  ) => Promise<Device | undefined>;
   close: () => void;
 }
 export class Notice extends Error {}

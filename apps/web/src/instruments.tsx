@@ -1,4 +1,4 @@
-import { type MarketView, type PlayerView, positionValue } from "@volgarden/domain";
+import { hasPosition, type MarketView, type PlayerView, positionValue } from "@volgarden/domain";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   drawingSecond,
@@ -32,6 +32,37 @@ type Painter = (
   reduced: boolean,
 ) => void;
 
+const visible = new Set<() => void>();
+let frameId: number | undefined;
+function schedule() {
+  if (document.hidden || !visible.size) {
+    if (frameId !== undefined) cancelAnimationFrame(frameId);
+    frameId = undefined;
+  } else if (frameId === undefined) {
+    frameId = requestAnimationFrame(() => {
+      frameId = undefined;
+      if (!document.hidden) for (const update of visible) update();
+      schedule();
+    });
+  }
+}
+function watch(canvas: HTMLCanvasElement, update: () => void) {
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) visible.add(update);
+    else visible.delete(update);
+    if (visible.size) document.addEventListener("visibilitychange", schedule);
+    else document.removeEventListener("visibilitychange", schedule);
+    schedule();
+  });
+  observer.observe(canvas);
+  return () => {
+    observer.disconnect();
+    visible.delete(update);
+    if (!visible.size) document.removeEventListener("visibilitychange", schedule);
+    schedule();
+  };
+}
+
 // The feed writes the ref on delivery. There is no synthetic clock for the plot,
 // weather or stems, even if the display refreshes much faster than the feed.
 function Surface({ paint, tape, revision }: { paint: Painter; tape?: Tape; revision?: unknown }) {
@@ -48,7 +79,6 @@ function Surface({ paint, tape, revision }: { paint: Painter; tape?: Tape; revis
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let last: Observation | undefined;
     let rendered = -1;
-    let id = 0;
     const redraw = () => {
       const { width: w, height: h } = canvas.getBoundingClientRect();
       const dpr = Math.min(3, devicePixelRatio);
@@ -63,18 +93,19 @@ function Surface({ paint, tape, revision }: { paint: Painter; tape?: Tape; revis
       last = tape?.current;
       render(c, w, h, last, reduced.matches);
     };
-    const update = () => {
+    const stop = watch(canvas, () => {
       if (rendered !== version.current || last !== tape?.current) redraw();
-      id = requestAnimationFrame(update);
+    });
+    const invalidate = () => {
+      rendered = -1;
     };
-    const resize = new ResizeObserver(redraw);
+    const resize = new ResizeObserver(invalidate);
     resize.observe(canvas);
-    reduced.addEventListener("change", redraw);
-    if (tape) update();
+    reduced.addEventListener("change", invalidate);
     return () => {
+      stop();
       resize.disconnect();
-      cancelAnimationFrame(id);
-      reduced.removeEventListener("change", redraw);
+      reduced.removeEventListener("change", invalidate);
     };
   }, [tape]);
   return <canvas ref={ref} />;
@@ -176,11 +207,12 @@ export function Trace({
 export function Scale({ m }: { m?: MarketView }) {
   const v = m && plate(m);
   const a = v?.real,
-    b = v?.result ? v.line : v?.expected;
+    b = v?.voided ? null : v?.result ? v.line : v?.expected;
   const value = (n?: number | null) => (n == null ? "—" : n.toFixed(1));
   const unit = (n: number) => (n / (v?.scale ?? 1)) * 100;
   const x = unit(a ?? 0),
     y = unit(b ?? 0);
+  const strike = v && !v.result && !v.voided && v.expected !== null ? `${unit(v.line)}%` : null;
   return (
     <section className="scale" aria-label="Volatility in basis points">
       <div className="now">
@@ -190,6 +222,11 @@ export function Scale({ m }: { m?: MarketView }) {
         </strong>
       </div>
       <div className="ruler">
+        {strike && (
+          <b className="lineLabel" style={{ left: `clamp(34px, ${strike}, 100% - 34px)` }}>
+            0.50 line
+          </b>
+        )}
         <svg width="100%" height="44" aria-hidden="true">
           <defs>
             <pattern
@@ -228,12 +265,12 @@ export function Scale({ m }: { m?: MarketView }) {
               <line
                 x1={`${x}%`}
                 x2={`${x}%`}
-                y1="8"
+                y1="15"
                 y2="36"
                 strokeWidth="3"
                 stroke="currentColor"
               />
-              <circle cx={`${x}%`} cy="9" r="6" fill="currentColor" />
+              <circle cx={`${x}%`} cy="17" r="5" fill="currentColor" />
             </g>
           )}
           {b != null && (
@@ -241,7 +278,7 @@ export function Scale({ m }: { m?: MarketView }) {
               <line
                 x1={`${y}%`}
                 x2={`${y}%`}
-                y1="8"
+                y1="14"
                 y2="36"
                 strokeWidth="3"
                 stroke="currentColor"
@@ -251,14 +288,31 @@ export function Scale({ m }: { m?: MarketView }) {
               </svg>
             </g>
           )}
+          {strike && (
+            <line
+              className="strikeLine"
+              x1={strike}
+              x2={strike}
+              y1="11"
+              y2="41"
+              stroke="var(--ink)"
+              strokeWidth="1.5"
+            />
+          )}
         </svg>
         <div className="ends">
-          <b>← Calm pays more</b>
-          <b>Storm pays more →</b>
+          {v?.voided ? (
+            <b className="equal">Both sides pay 0.50</b>
+          ) : (
+            <>
+              <b>← Calm pays more</b>
+              <b>Storm pays more →</b>
+            </>
+          )}
         </div>
       </div>
       <div className="expected">
-        <span>{v?.result ? "The line" : "Market expects"}</span>
+        <span>{v?.voided ? "VOID" : v?.result ? "The line" : "Market expects"}</span>
         <strong>
           {value(b)}&nbsp;<small>bp</small>
         </strong>
@@ -399,7 +453,7 @@ export function Payout({
 }) {
   const result = plate(m).result;
   const me = players.find((p) => p.owner === owner && p.seasonId === m.seasonId);
-  const payout = result && me ? positionValue(me, result.stormPpm) : undefined;
+  const payout = result && me && hasPosition(me) ? positionValue(me, result.stormPpm) : undefined;
   const [step, setStep] = useState(0);
   useEffect(() => {
     if (payout === undefined || frozen) return;
@@ -415,14 +469,16 @@ export function Payout({
     }, 250);
     return () => clearInterval(timer);
   }, [payout, frozen]);
-  if (!me || !result || payout === undefined) return null;
-  const profit = seasonProfit(me, payout);
+  if (!me || !result) return null;
+  const profit = seasonProfit(me, payout ?? 0n);
   const text = shareResult(me, result, location.origin);
   return (
     <>
       {" "}
       <b className={profit < 0n ? "loss" : undefined}>
-        Your payout · {format((payout * BigInt(step)) / 4n)}&nbsp;DEW ({signed(profit)})
+        {payout === undefined
+          ? `Your season · ${signed(profit)} DEW`
+          : `Your payout · ${format((payout * BigInt(step)) / 4n)}\u00a0DEW (${signed(profit)})`}
       </b>
       {text && (
         <>

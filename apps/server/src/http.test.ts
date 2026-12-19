@@ -1,6 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 import { generateKeyPairSigner } from "@solana/kit";
 import { createConfig } from "@volgarden/solana";
 import { afterAll, expect, it, vi } from "vitest";
@@ -16,7 +23,7 @@ writeFileSync(join(root, "assets/index-Abcd_123.js"), "script");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const admin = (await generateKeyPairSigner()).address;
 const config = await createConfig({ admin });
-function fake() {
+function fake(site = root) {
   const visitors = vi.fn();
   const bots = [{ name: "Breeze", owner: admin }];
   const live = new Live(visitors, () => bots);
@@ -30,7 +37,7 @@ function fake() {
     live,
     join,
     relay,
-    root,
+    root: site,
     log,
     seasonId: () => 9007199254740993n,
     fly: false,
@@ -92,6 +99,72 @@ it("serves immutable assets and revalidates the shell without masking API and as
   }
   for (const path of ["/api/bad", "/assets/missing.js", "/season.json"])
     expect((await app.request(path)).status).toBe(404);
+});
+it("negotiates static encodings, MIME types, cache headers and replay size", async () => {
+  const site = mkdtempSync(join(tmpdir(), "garden-site-"));
+  try {
+    mkdirSync(join(site, "assets"));
+    const shell = Buffer.from("<html/>");
+    const recording = readFileSync(new URL("../../web/public/season.json", import.meta.url));
+    const files = [
+      ["/index.html", "text/html", shell],
+      ["/season.json", "application/json", recording],
+      ["/assets/index-Abcd_123.js", "javascript", Buffer.from("let x")],
+      ["/assets/main-Abcd_123.css", "text/css", Buffer.from("body{}")],
+      ["/assets/icon-Abcd_123.svg", "image/svg+xml", Buffer.from("<svg/>")],
+    ] as const;
+    for (const [name, , raw] of files) {
+      const file = join(site, name);
+      writeFileSync(file, raw);
+      writeFileSync(
+        `${file}.br`,
+        brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }),
+      );
+      writeFileSync(`${file}.gz`, gzipSync(raw));
+    }
+    const { app } = fake(site);
+    for (const [path, mime, raw] of [...files, ["/proof", "text/html", shell] as const]) {
+      for (const [accept, encoding] of [
+        ["gzip, br", "br"],
+        ["br;q=0.1, GZip;q=0.9", "gzip"],
+        ["br;q=0, *", "gzip"],
+        ["gzip;q=0, br;q=0", null],
+        ["identity", null],
+        ["identity;q=1, br;q=0.1", null],
+        ["", null],
+      ] as const) {
+        const res = await app.request(path, { headers: { "Accept-Encoding": accept } });
+        expect(res.headers.get("content-encoding")).toBe(encoding);
+        expect(res.headers.get("vary")).toBe("Accept-Encoding");
+        expect(res.headers.get("content-type")).toContain(mime);
+        expect(res.headers.get("cache-control")).toContain(
+          path.startsWith("/assets") ? "immutable" : "no-cache",
+        );
+        const bytes = Buffer.from(await res.arrayBuffer());
+        expect(Number(res.headers.get("content-length"))).toBe(bytes.length);
+        if (path === "/season.json" && encoding) expect(bytes.length).toBeLessThan(400000);
+        const decoded =
+          encoding === "br"
+            ? brotliDecompressSync(bytes)
+            : encoding === "gzip"
+              ? gunzipSync(bytes)
+              : bytes;
+        expect(decoded.equals(raw)).toBe(true);
+      }
+    }
+    const head = await app.request("/", { method: "HEAD", headers: { "Accept-Encoding": "gzip" } });
+    expect(head.headers.get("content-encoding")).toBe("gzip");
+    expect(head.headers.get("content-type")).toContain("text/html");
+    expect(await head.text()).toBe("");
+    const plainOnly = await fake().app.request("/", {
+      headers: { "Accept-Encoding": "br, identity;q=0" },
+    });
+    expect(plainOnly.status).toBe(406);
+    const refused = await app.request("/season.json", { headers: { "Accept-Encoding": "*;q=0" } });
+    expect(refused.status).toBe(406);
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
 });
 it("rejects cross-origin calls, malformed JSON, extra keys and oversized bodies before sponsorship", async () => {
   const { app, join, post } = fake();

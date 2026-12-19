@@ -19,7 +19,7 @@ import {
   settlement,
 } from "@volgarden/domain";
 import { emptyPlayer } from "./model";
-import { Notice, type Session } from "./session";
+import { Notice, type Session, solUsd } from "./session";
 
 const start = 1800000000n;
 const k = 14_000_000_000n;
@@ -113,7 +113,6 @@ export function fakeSession(mode: string): Session {
   let season = 1n;
   let player = emptyPlayer("practicePlayer");
   let where: "rollup" | "base" | "missing" = "missing";
-  let saved: CashState | undefined;
   // Only this scenario survives reloads. Keep the simulated account and the
   // journal separately so a lost response still leaves the real debit to check.
   const storage = mode === "cash" ? sessionStorage : undefined;
@@ -128,7 +127,9 @@ export function fakeSession(mode: string): Session {
     );
   const account = restore("practice:account");
   if (account) ({ where, player } = account);
-  saved = restore("practice:cash") ?? undefined;
+  const journals = new Map<string, CashState>();
+  const saved = restore(`practice:cash:${player.owner}`);
+  if (saved) journals.set(player.owner, saved);
   const saveAccount = () => persist("practice:account", { where, player });
   let pool: Partial<MarketView> = {};
   if (mode === "bell") {
@@ -193,7 +194,7 @@ export function fakeSession(mode: string): Session {
     }
     return m;
   };
-  function openSeason(id: bigint) {
+  function collect() {
     const result = market().results.find((r) => r.seasonId === player.seasonId);
     if (result && hasPosition(player)) {
       const payout = positionValue(player, result.stormPpm);
@@ -205,7 +206,13 @@ export function fakeSession(mode: string): Session {
         proceeds: player.proceeds + payout,
         pnl: player.pnl + player.proceeds + payout - player.invested,
       };
+      saveAccount();
+      return true;
     }
+    return false;
+  }
+  function openSeason(id: bigint) {
+    collect();
     season = id;
     backgroundTicks = 0n;
     index = 0;
@@ -245,7 +252,8 @@ export function fakeSession(mode: string): Session {
   };
   const store: PlayerStore = {
     locate: async () => {
-      if (storage && (saved?.stage === "harvest" || saved?.stage === "waiting")) await sleep(1500);
+      const stage = journals.get(player.owner)?.stage;
+      if (storage && (stage === "harvest" || stage === "waiting")) await sleep(1500);
       return where === "missing" ? { where } : { where, player };
     },
     tradeState: async () => ({ market: market(), player }),
@@ -320,7 +328,9 @@ export function fakeSession(mode: string): Session {
     async status() {
       return "confirmed";
     },
-    async harvest() {},
+    async harvest() {
+      if (!collect()) throw new GameError("ResultMissing");
+    },
     async ringBell() {},
     async voidSeason() {},
     async repairCrank() {},
@@ -331,27 +341,34 @@ export function fakeSession(mode: string): Session {
     time: new ChainTime(),
     clock: game.clock,
     mode: mode === "recorded" ? "recorded" : "practice",
+    feedAddress: solUsd,
     feed,
     program: "practice",
     market: "practice",
     bots,
     positions: store.openPositions,
     ranks: new Leaderboard(store, new Set(bots.map((b) => b.owner))),
-    device: async (create) =>
-      create || where !== "missing"
-        ? {
-            owner: player.owner,
-            game,
-            validAddress: (value) => value.length >= 32,
-            journal: {
-              load: () => saved,
-              save: (state) => {
-                saved = state;
-                persist("practice:cash", saved);
-              },
-            },
-          }
-        : undefined,
+    device: async (create) => {
+      if (!create && where === "missing") return;
+      if (typeof create === "object" && player.owner === create.replace) {
+        player = emptyPlayer(crypto.randomUUID());
+        where = "missing";
+        saveAccount();
+      }
+      const { owner } = player;
+      return {
+        owner,
+        game,
+        validAddress: (value) => value.length >= 32,
+        journal: {
+          load: () => journals.get(owner),
+          save: (state) => {
+            journals.set(owner, state);
+            persist(`practice:cash:${owner}`, state);
+          },
+        },
+      };
+    },
     close() {},
   };
 }

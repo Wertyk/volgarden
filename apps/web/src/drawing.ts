@@ -1,5 +1,5 @@
 import { type MarketView, SEASON_SECONDS, TRADE_SECONDS } from "@volgarden/domain";
-import type { Observation, Plant } from "./model";
+import { type Observation, type Plant, voidPending } from "./model";
 
 type Pen = CanvasRenderingContext2D;
 const ink = "#26291e",
@@ -48,6 +48,7 @@ export function deflection(move: number) {
 }
 
 export function drawingSecond(m: MarketView, reduced: boolean) {
+  if (voidPending(m)) return null;
   if (m.phase !== "drawing" && (m.phase !== "live" || m.lastAt < m.openedAt + SEASON_SECONDS))
     return null;
   const first = Number(TRADE_SECONDS);
@@ -160,7 +161,7 @@ export function drawStrip(
     for (let i = 29; i < 34; i += 2) line(c, -5, -i, 5, -i);
     c.restore();
   } else if (!result.void) {
-    c.translate(x(result.bell), 0);
+    c.translate(x(result.bell + 1), 0);
     c.strokeStyle = red;
     c.lineWidth = 1.7;
     line(c, 0, 0, 0, h);

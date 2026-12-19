@@ -78,6 +78,7 @@ export interface Game {
   actions: GameActions;
   store: PlayerStore;
   clock: Clock;
+  signal?: { throwIfAborted(): void };
 }
 export class GameError extends Error {
   readonly code: string;

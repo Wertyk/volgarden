@@ -7,6 +7,7 @@ import { type GardenConfig, readFallback, type SponsoredKind } from "@volgarden/
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
+import { parseAccept } from "hono/utils/accept";
 import { z } from "zod";
 import { Refused } from "./cosign";
 import type { Live } from "./live";
@@ -164,14 +165,34 @@ export function http(d: Dependencies) {
   app.all("/api/*", (c) => c.notFound());
   if (existsSync(d.root)) {
     const root = d.root;
+    app.get("*", async (c, next) => {
+      // serveStatic handles sidecars and MIME types but only accepts bare codings.
+      const accepted = parseAccept(c.req.header("accept-encoding") ?? "");
+      const weight = (name: string) => accepted.find((a) => a.type.toLowerCase() === name)?.q;
+      const wildcard = weight("*");
+      const br = weight("br") ?? wildcard ?? 0;
+      const gzip = weight("gzip") ?? wildcard ?? 0;
+      const identity = weight("identity") ?? (wildcard === 0 ? 0 : undefined);
+      const best = Math.max(br, gzip);
+      const encoding = !best || best < (identity ?? 0) ? "" : br >= gzip ? "br" : "gzip";
+      c.req.raw.headers.set("accept-encoding", encoding);
+      await next();
+      c.header("Vary", "Accept-Encoding");
+      if (identity === 0 && c.res.ok && !c.res.headers.has("content-encoding")) {
+        await c.res.body?.cancel();
+        c.header("Content-Length", undefined);
+        c.res = c.body(null, 406);
+      }
+    });
     app.get(
       "*",
       serveStatic({
         root,
+        precompressed: true,
         onFound: (path, c) => {
           c.header(
             "Cache-Control",
-            /\/assets\/[^/]+-[\w-]{8,}\.\w+$/.test(path)
+            /\/assets\/[^/]+-[\w-]{8,}\.\w+(?:\.(?:gz|br))?$/.test(path)
               ? "public, max-age=31536000, immutable"
               : "no-cache",
           );
@@ -185,7 +206,7 @@ export function http(d: Dependencies) {
         c.header("Cache-Control", "no-cache");
         await next();
       },
-      serveStatic({ root, path: "index.html" }),
+      serveStatic({ root, path: "index.html", precompressed: true }),
     );
   }
   return app;

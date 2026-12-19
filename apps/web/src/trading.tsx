@@ -1,4 +1,4 @@
-import { type Leaderboard, refusalMessage, retryRead } from "@volgarden/application";
+import { canCancelCash, type Leaderboard, refusalMessage, retryRead } from "@volgarden/application";
 import { hasPosition, type MarketView, SHARE } from "@volgarden/domain";
 import { useEffect, useRef, useState } from "react";
 import { type Account, stages } from "./account";
@@ -25,7 +25,7 @@ export function Trade({
   const [amount, setAmount] = useState<number | "Max">(10);
   const { player, ready, pending, busy, trade, receipt } = account;
   const vm = m && plate(m, now);
-  const stake = amount === "Max" ? (player?.balance ?? 1000n * SHARE) : BigInt(amount) * SHARE;
+  const stake = amount === "Max" ? (account.available ?? 1000n * SHARE) : BigInt(amount) * SHARE;
   const block = disabled || !vm?.canTrade || !!busy || pending;
   const orders = sides.map((side) => ({ side, quote: m && card(m, player, side, stake, now) }));
   const unavailable = orders.find((order) => order.quote?.reason)?.quote?.reason;
@@ -34,11 +34,13 @@ export function Trade({
     <section className="trade" aria-label="Trade DEW">
       {vm && !vm.canTrade ? (
         <p className="closed">
-          {vm.phase === "warmingUp"
-            ? `The first season needs ${vm.secondsLeft} more seconds of fresh prices.`
-            : vm.phase === "locked" && vm.secondsLeft
-              ? `Trading closed. ${vm.secondsLeft}s to the draw. Trade again after the result.`
-              : "Drawing the bell from seconds 90–119. Trade again after the result."}
+          {vm.voided
+            ? "Trading closed. Trade again after settlement."
+            : vm.phase === "warmingUp"
+              ? `The first season needs ${vm.secondsLeft} more seconds of fresh prices.`
+              : vm.phase === "locked" && vm.secondsLeft
+                ? `Trading closed. ${vm.secondsLeft}s to the draw. Trade again after the result.`
+                : "Drawing the bell from seconds 90–119. Trade again after the result."}
         </p>
       ) : (
         <div className="stake">
@@ -50,6 +52,7 @@ export function Trade({
               type="button"
               key={n}
               aria-pressed={amount === n}
+              disabled={disabled || !!account.restart}
               onClick={() => {
                 setAmount(n);
                 useHint();
@@ -89,6 +92,8 @@ export function Trade({
                       <span className="nextQuote"> pays up to {format(quote.out)}&nbsp;DEW</span>
                     )}
                   </>
+                ) : vm.voided && quote && !quote.reason && quote.atBell !== null ? (
+                  `Pays ${format(quote.atBell)}\u00a0DEW`
                 ) : quote && !quote.reason ? (
                   <>
                     Pays up to {format(quote.out)}&nbsp;DEW
@@ -108,7 +113,14 @@ export function Trade({
       {position && vm && (
         <div className="holding">
           <b>
-            {position.settled ? "Payout" : "Your position"} · {format(position.value)}&nbsp;DEW
+            {position.settled
+              ? `Season ${player?.seasonId} payout`
+              : position.fixed
+                ? "At settlement"
+                : position.pool
+                  ? "Your position at pool price"
+                  : "Your position"}{" "}
+            · {format(position.value)}&nbsp;DEW
           </b>
           <span>P&amp;L {signed(position.profit)}</span>
           {position.sells.map(({ side, quote, shares }) => (
@@ -119,6 +131,7 @@ export function Trade({
                 (quote.ok ? (
                   <button
                     type="button"
+                    aria-label={`Sell · ${format(shares)} ${names[side]} shares for ${format(quote.out)} DEW`}
                     disabled={block}
                     onClick={() =>
                       trade({ kind: "sell", side, amount: shares }, vm.season, quote.out)
@@ -134,7 +147,19 @@ export function Trade({
         </div>
       )}
       <div className="tradeNote" aria-live="polite">
-        {pending ? (
+        {account.restart ? (
+          <>
+            <button
+              type="button"
+              className="primary"
+              disabled={disabled || !!busy}
+              onClick={account.restart}
+            >
+              Start again with a new player · +1,000 DEW
+            </button>
+            {account.error && <span role="alert">{account.error}</span>}
+          </>
+        ) : pending ? (
           account.error ? (
             <a href="#cash">
               {account.retrying ? "Checking withdrawal" : "Withdrawal needs attention"} ↓
@@ -151,7 +176,7 @@ export function Trade({
           (!ready && !disabled ? (
             <>
               <button type="button" onClick={account.play}>
-                Play for 1,000&nbsp;DEW
+                Play
               </button>
               . No wallet needed. Your key lives in this browser only.
             </>
@@ -224,11 +249,20 @@ function Payment({ cash, device }: { cash: WithdrawalState; device: Device }) {
   );
 }
 
-export function Withdrawal({ account, disabled }: { account: Account; disabled: boolean }) {
+export function Withdrawal({
+  account,
+  disabled,
+  m,
+}: {
+  account: Account;
+  disabled: boolean;
+  m?: MarketView;
+}) {
   const { player, device, withdraw, pending, cash, busy } = account;
   const section = useRef<HTMLDetailsElement>(null);
   const [draft, setDraft] = useState<WithdrawalState>();
-  const canCancel = account.refusal && cash && !cash.pending && cash.stage !== "rejoin";
+  const [amount, setAmount] = useState("");
+  const canCancel = cash && canCancelCash(cash);
   async function backToGarden() {
     const returned = pending && cash ? await withdraw(cash, true) : await account.play();
     if (returned && section.current) {
@@ -237,15 +271,19 @@ export function Withdrawal({ account, disabled }: { account: Account; disabled: 
     }
   }
   useEffect(() => {
-    if (section.current && pending) section.current.open = true;
+    if (section.current && pending) {
+      section.current.open = true;
+      setAmount("");
+    }
   }, [pending]);
-  const blocked = player && hasPosition(player);
+  const blocked =
+    player && hasPosition(player) && !m?.results.some((r) => r.seasonId === player.seasonId);
   return (
     <>
       {cash && device && !cash.cancelled && (cash.stage === "rejoin" || cash.stage === "done") && (
         <Payment key={cash.id} cash={cash} device={device} />
       )}
-      <details id="cash" ref={section}>
+      <details id="cash" ref={section} hidden={!!account.restart && account.available === 0n}>
         <summary>Take your DEW home</summary>
         {pending && cash ? (
           <>
@@ -261,9 +299,9 @@ export function Withdrawal({ account, disabled }: { account: Account; disabled: 
             {account.error && !busy && (
               <>
                 <p role="alert">{account.error}</p>
-                {!account.retrying && (
+                {(canCancel || !account.retrying) && (
                   <div className="cashActions">
-                    {canCancel ? (
+                    {canCancel && (
                       <>
                         <button
                           className="primary"
@@ -271,6 +309,7 @@ export function Withdrawal({ account, disabled }: { account: Account; disabled: 
                           disabled={disabled}
                           onClick={() => {
                             setDraft(cash);
+                            setAmount(format(cash.amount, 6).replaceAll(",", ""));
                             void withdraw(cash, true);
                           }}
                         >
@@ -280,7 +319,8 @@ export function Withdrawal({ account, disabled }: { account: Account; disabled: 
                           Back to the garden
                         </button>
                       </>
-                    ) : (
+                    )}
+                    {!account.retrying && (
                       <button
                         className="primary"
                         type="button"
@@ -344,12 +384,18 @@ export function Withdrawal({ account, disabled }: { account: Account; disabled: 
               DEW amount
               <input
                 name="amount"
-                defaultValue={draft ? format(draft.amount, 6).replaceAll(",", "") : undefined}
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
                 required
                 inputMode="decimal"
-                placeholder={`Available ${format(player.balance, 6)}`}
+                placeholder={`Available ${format(account.available ?? player.balance, 6)}`}
               />
             </label>
+            {account.available && amountOf(amount) === account.available ? (
+              <p role="status">
+                This will leave this player with 0 DEW. You'll need a new player to trade again.
+              </p>
+            ) : null}
             <p>Check the destination. A confirmed transfer cannot be undone.</p>
             <button type="submit" className="primary" disabled={!!busy || disabled}>
               Send DEW
@@ -366,21 +412,25 @@ export function Rankings({
   session,
   m,
   owner,
+  frozen,
 }: {
   session?: Session;
   m?: MarketView;
   owner?: string;
+  frozen?: boolean;
 }) {
   const [total, setTotal] = useState(false);
   const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<Awaited<ReturnType<Leaderboard["run"]>>>();
+  const [rows, setRows] = useState<
+    Awaited<ReturnType<Leaderboard["run"]>> & { seasonId: bigint }
+  >();
   const [failed, setFailed] = useState(false);
   const latest = useRef(m);
   useEffect(() => {
     latest.current = m;
   }, [m]);
   useEffect(() => {
-    if (!open || !session?.ranks) return;
+    if (!open || !session?.ranks || frozen) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const { clock, ranks } = session;
@@ -390,7 +440,7 @@ export function Rankings({
         if (market) {
           const list = await retryRead(clock, () => ranks.run(market));
           if (!stopped) {
-            setRows(list);
+            setRows({ ...list, seasonId: market.seasonId });
             setFailed(false);
           }
         }
@@ -404,8 +454,8 @@ export function Rankings({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [open, session]);
-  const list = total ? rows?.total : rows?.season;
+  }, [open, session, m?.seasonId, frozen]);
+  const list = rows?.seasonId === m?.seasonId ? (total ? rows?.total : rows?.season) : undefined;
   return (
     <details id="leaderboard" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Leaderboard</summary>
@@ -429,7 +479,7 @@ export function Rankings({
             <tr>
               <th>Rank</th>
               <th>Player</th>
-              <th>P&amp;L · DEW</th>
+              <th>P&amp;L at pool price · DEW</th>
             </tr>
           </thead>
           <tbody>

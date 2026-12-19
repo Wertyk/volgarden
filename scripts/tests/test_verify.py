@@ -2,8 +2,11 @@
 two capped moves and a gap at the drawn second. Both harvests leave one unit.
 """
 import base64
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -46,6 +49,72 @@ def recording(reason=0):
 
 def replay(events, market=None):
     return v.replay(1, events, market or account(), v.DEFAULT_RPC)
+
+
+class SaveTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(folder.name)
+
+    def check(self, events, address=v.DEFAULT_MARKET, market=None):
+        market = market or account()
+        market.addresses["market"] = address
+        history = {1: [dict(event, market=address) for event in events]}
+        args = ["verify.py", "--season", "1", "--market", address, "--save"]
+        with patch.object(sys, "argv", args), patch.object(v, "Rpc"), patch.object(
+            v.Market, "load", return_value=market
+        ), patch.object(v, "collect", return_value=history), redirect_stdout(io.StringIO()) as out:
+            return v.main(), out.getvalue()
+
+    def test_save_finished_checks_only(self):
+        path = Path("evidence/season-1.json")
+        events = recording()
+        self.assertEqual(self.check(events)[0], 0)
+        verified = json.loads(path.read_text())
+        self.assertEqual(verified["status"], "verified")
+        market = account()
+        market.results[1]["k"] += 1
+        self.assertEqual(self.check(events, market=market)[0], 1)
+        saved = path.read_bytes()
+        failed = json.loads(saved)
+        self.assertEqual(failed["status"], "mismatch")
+        self.assertIn("Market.k", failed["mismatches"][0])
+        self.assertEqual(failed["ring"], "mismatch")
+        for report in (verified, failed):
+            self.assertEqual(datetime.fromisoformat(
+                report["checked_at"].replace("Z", "+00:00")).tzinfo, timezone.utc)
+            self.assertEqual(report["addresses"]["market"], v.DEFAULT_MARKET)
+            self.assertIn("--season 1", report["command"])
+        code, printed = self.check([])
+        self.assertEqual(code, 2)
+        self.assertIn("INCOMPLETE HISTORY", printed)
+        self.assertEqual(path.read_bytes(), saved)
+
+    def test_save_mismatch_during_transaction_checks(self):
+        path = Path("evidence/season-1.json")
+        self.assertEqual(self.check(recording())[0], 0)
+        with patch.object(v, "snapshot", side_effect=v.Failure("transaction slot differs")):
+            self.assertEqual(self.check(recording())[0], 1)
+        failed = json.loads(path.read_text())
+        self.assertEqual(failed["status"], "mismatch")
+        self.assertEqual(failed["mismatches"], ["transaction slot differs"])
+        self.assertEqual(failed["ring"], "unchecked")
+
+    def test_save_separates_markets(self):
+        self.assertEqual(self.check(recording())[0], 0)
+        default = Path("evidence/season-1.json")
+        saved = default.read_bytes()
+        other = default.parent / MARKET / default.name
+        events = recording()
+        for code, status in [(0, "verified"), (1, "mismatch")]:
+            self.assertEqual(self.check(events, MARKET)[0], code)
+            self.assertEqual(default.read_bytes(), saved)
+            report = json.loads(other.read_text())
+            self.assertEqual(report["status"], status)
+            self.assertIn(f"--market {MARKET}", report["command"])
+            events[1]["fee"] += 1
 
 
 class ReplayTests(unittest.TestCase):

@@ -32,6 +32,44 @@ test("play, inspect a position, sell, withdraw and return", async ({ page }) => 
   expect(errors).toEqual([]);
 });
 
+test("M3-16 archives the old device and shares one replacement across tabs", async ({ page }) => {
+  await page.goto("/?fake=live");
+  const result = await page.evaluate(async () => {
+    const url = "/src/device.ts";
+    const { keyFor }: typeof import("../src/device") = await import(url);
+    const market = "test-market";
+    const replace = "test-player";
+    const original = await keyFor(market, true);
+    const [a, b] = await Promise.all([keyFor(market, { replace }), keyFor(market, { replace })]);
+    const active = await keyFor(market, false);
+    const archived = await new Promise<CryptoKeyPair>((resolve, reject) => {
+      const request = indexedDB.open("volgarden", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const tx = request.result.transaction("devices");
+        const old = tx.objectStore("devices").get([market, replace]);
+        tx.oncomplete = () => {
+          request.result.close();
+          resolve(old.result);
+        };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    if (!original || !archived || !active || !a || !b) throw Error("Missing browser device");
+    const data = new Uint8Array([1]);
+    const signed = await crypto.subtle.sign("Ed25519", a.privateKey, data);
+    const matches = (pair: CryptoKeyPair) =>
+      crypto.subtle.verify("Ed25519", pair.publicKey, signed, data);
+    const previous = await crypto.subtle.sign("Ed25519", original.privateKey, data);
+    return {
+      replaced: !(await matches(original)),
+      retained: await crypto.subtle.verify("Ed25519", archived.publicKey, previous, data),
+      shared: (await matches(b)) && (await matches(active)),
+    };
+  });
+  expect(result).toEqual({ replaced: true, retained: true, shared: true });
+});
+
 test("reload at every withdrawal step returns the player with one payment", async ({ page }) => {
   const destination = "Dc7M11111111111111111111111111111111111112RJ";
   await page.goto("/?fake=cash");
@@ -243,6 +281,25 @@ test("the ruler ends at its box and hints leave the trace clear", async ({ page 
   });
   expect(Math.abs(axis.left)).toBeLessThan(0.5);
   expect(Math.abs(axis.right)).toBeLessThan(0.5);
+  const label = page.getByText("0.50 line", { exact: true });
+  await expect(label).toBeInViewport({ ratio: 1 });
+  expect(
+    await label.evaluate((element) => {
+      const text = element.getBoundingClientRect();
+      const rule = element.closest(".ruler");
+      const box = rule?.getBoundingClientRect();
+      const mark = rule?.querySelector(".strikeLine")?.getBoundingClientRect();
+      return (
+        box &&
+        mark &&
+        text.left >= box.left &&
+        text.right <= box.right &&
+        text.bottom <= mark.top &&
+        text.left <= mark.left &&
+        mark.left <= text.right
+      );
+    }),
+  ).toBe(true);
 });
 
 test("buying either side keeps Sell directly below the visible orders", async ({ page }) => {

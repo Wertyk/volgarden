@@ -31,10 +31,19 @@ export async function retryRead<T>(clock: Clock, read: () => Promise<T>): Promis
 export async function waitFor<T>(
   clock: Clock,
   read: (remainingMs: number) => Promise<T | undefined>,
-  { deadline = clock.nowMs() + 60000, interval = 500 } = {},
+  {
+    deadline = clock.nowMs() + 60000,
+    interval = 500,
+    signal,
+  }: {
+    deadline?: number;
+    interval?: number;
+    signal?: Game["signal"];
+  } = {},
 ): Promise<T> {
   let lastFailure: unknown;
   for (;;) {
+    signal?.throwIfAborted();
     const budget = deadline - clock.nowMs();
     if (budget <= 0) break;
     try {
@@ -62,9 +71,11 @@ export class JoinGame {
     return task;
   }
   private async join(owner: string, progress: (step: JoinStep) => void) {
-    const { store, actions, clock } = this.game;
+    const { store, actions, clock, signal } = this.game;
+    signal?.throwIfAborted();
     progress("checking");
     const location = await retryRead(clock, () => store.locate(owner));
+    signal?.throwIfAborted();
     if (location.where === "missing") {
       progress("joining");
       await actions.join(owner);
@@ -76,10 +87,14 @@ export class JoinGame {
     const player =
       location.where === "rollup"
         ? location.player
-        : await waitFor(clock, async (remaining) => {
-            const p = await store.locate(owner, remaining);
-            return p.where === "rollup" ? p.player : undefined;
-          });
+        : await waitFor(
+            clock,
+            async (remaining) => {
+              const p = await store.locate(owner, remaining);
+              return p.where === "rollup" ? p.player : undefined;
+            },
+            { signal },
+          );
     progress("ready");
     return player;
   }
@@ -147,6 +162,7 @@ export class PlaceTrade {
       if (minOut < 0n) return refused("InvalidSlippage");
       if (quote.out < minOut)
         return { ...refused("Slippage"), message: "The price moved. Check the new price." };
+      this.game.signal?.throwIfAborted();
       const fill = await actions[kind](owner, side, amount, minOut);
       return { ok: true as const, ...fill, minOut, quote };
     } catch (error) {
@@ -177,6 +193,10 @@ export interface CashJournal {
   load(): CashState | undefined | Promise<CashState | undefined>;
   save(state: CashState): void | Promise<void>;
 }
+export function canCancelCash(state: CashState) {
+  return !state.pending && state.stage !== "done" && state.stage !== "rejoin";
+}
+
 export class CashOut {
   private busy = false;
   constructor(
@@ -196,13 +216,8 @@ export class CashOut {
   cancel(id: string) {
     return this.exclusive(async () => {
       const saved = await this.journal.load();
-      if (
-        !saved ||
-        saved.id !== id ||
-        saved.pending ||
-        saved.stage === "done" ||
-        saved.stage === "rejoin"
-      )
+      this.game.signal?.throwIfAborted();
+      if (!saved || saved.id !== id || !canCancelCash(saved))
         throw Error("Cannot cancel this withdrawal");
       const state: CashState = {
         ...saved,
@@ -229,7 +244,7 @@ export class CashOut {
   private async advance(request: CashRequest, mode: "start" | "resume" | "auto") {
     const { owner, destination, amount, rejoin, id } = request;
     if (!id || amount <= 0n || amount > MAX_U64 || !destination) throw Error("Invalid withdrawal");
-    const { clock, store, actions } = this.game;
+    const { clock, store, actions, signal } = this.game;
     const saved = await this.journal.load();
     const outstanding = saved && saved.stage !== "done" ? saved : undefined;
     if (mode === "resume" && outstanding?.id !== id)
@@ -258,6 +273,9 @@ export class CashOut {
       pending?: Pending,
       balanceBeforeSend?: bigint,
     ) => {
+      // Leaving a session must not advance a submitted transaction past its
+      // durable signature. The next session reconciles it through status().
+      signal?.throwIfAborted();
       if (stage === "done") completed.add(id);
       if (stage === "withdraw" && pending?.blockhash) hashes.add(pending.blockhash);
       state = {
@@ -269,6 +287,7 @@ export class CashOut {
         usedBlockhashes: [...hashes],
       };
       await this.journal.save(state);
+      signal?.throwIfAborted();
     };
     const afterPayment = rejoin ? "rejoin" : "done";
     // Save a signature before broadcasting. An interrupted send is ambiguous until
@@ -276,10 +295,14 @@ export class CashOut {
     if (state.pending) {
       const tx = state.pending;
       const layer = state.stage === "exit" ? "rollup" : "base";
-      const status = await waitFor(clock, async (remaining) => {
-        const status = await actions.status(layer, tx, remaining);
-        return status === "pending" ? undefined : status;
-      });
+      const status = await waitFor(
+        clock,
+        async (remaining) => {
+          const status = await actions.status(layer, tx, remaining);
+          return status === "pending" ? undefined : status;
+        },
+        { signal },
+      );
       if (status === "confirmed") await save(layer === "rollup" ? "waiting" : afterPayment);
       else {
         if (status === "expired" && layer === "base") {
@@ -295,31 +318,51 @@ export class CashOut {
     if (state.stage === "harvest" || state.stage === "exit") {
       await save("harvest");
       const locate = () =>
-        waitFor(clock, async (remaining) => {
-          const location = await store.locate(owner, remaining);
-          return location.where === "pending" ? undefined : location;
-        });
+        waitFor(
+          clock,
+          async (remaining) => {
+            const location = await store.locate(owner, remaining);
+            return location.where === "pending" ? undefined : location;
+          },
+          { signal },
+        );
       let location = await locate();
+      signal?.throwIfAborted();
       if (location.where === "rollup" && hasPosition(location.player)) {
         await actions.harvest(owner);
         location = await locate();
       }
       if (location.where === "missing") throw Error("Player not found");
       if (location.where === "rollup") {
-        await retryRead(clock, async () => actions.validateDestination?.(destination));
+        try {
+          await retryRead(clock, async () => actions.validateDestination?.(destination));
+        } catch (error) {
+          if (error instanceof GameError || (error instanceof Error && "retryAt" in error))
+            throw error;
+          throw new GameError(
+            "DestinationUnavailable",
+            "We couldn't check the destination. Try again or return to the garden.",
+          );
+        }
         if (location.player.balance < amount) throw new GameError("InsufficientBalance");
         await save("exit");
+        signal?.throwIfAborted();
         await actions.exit(owner, (tx) => save("exit", tx));
       }
       await save("waiting");
     }
     if (state.stage === "waiting" || state.stage === "withdraw") {
-      const p = await waitFor(clock, async (remaining) => {
-        const location = await store.locate(owner, remaining);
-        return location.where === "base" ? location.player : undefined;
-      });
+      const p = await waitFor(
+        clock,
+        async (remaining) => {
+          const location = await store.locate(owner, remaining);
+          return location.where === "base" ? location.player : undefined;
+        },
+        { signal },
+      );
       if (p.balance < amount) throw new GameError("InsufficientBalance");
       await save("withdraw");
+      signal?.throwIfAborted();
       try {
         await actions.withdraw(
           owner,

@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GameError } from "@volgarden/application";
-import { quoteBuy, quoteSell, SHARE } from "@volgarden/domain";
+import { type MarketView, quoteBuy, quoteSell, SHARE } from "@volgarden/domain";
+import { createConfig, SOL_USD, SYSTEM_PROGRAM, WIF } from "@volgarden/solana";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as composition from "./composition";
 import { checkCapacity, post } from "./device";
+import { drawingSecond } from "./drawing";
 import { fakeSession, sample } from "./fake";
 import { App } from "./main";
-import { card, format } from "./model";
+import { card, emptyPlayer, format, names, plate } from "./model";
+import type { Session } from "./session";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -537,4 +540,438 @@ it("keeps a cancelled payment unpaid if the first return fails", async () => {
   expect(withdraw).toHaveBeenCalledTimes(1);
   expect(screen.queryByText(/DEW sent/)).toBeNull();
   expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+});
+
+function stream(session: Session, initial: MarketView) {
+  let slot = 0n;
+  let deliver: (market: MarketView, online?: boolean) => void;
+  session.mode = "live";
+  session.feed.subscribe = (push, status) => {
+    deliver = (market, online = true) => {
+      status(online ? "online" : "reconnecting");
+      push({ market, slot: ++slot });
+    };
+    deliver(initial);
+    return () => {};
+  };
+  return async (market: MarketView, online = true) => {
+    deliver(market, online);
+    await advance(250);
+  };
+}
+
+it("M3-01 waits for a live snapshot before recovery and isolates replay", async () => {
+  const { session, journal, owner, actions, show } = await setup();
+  await actions.exit(owner, async () => {});
+  await journal.save({
+    id: "a",
+    stage: "waiting",
+    owner,
+    amount: SHARE,
+    destination,
+    rejoin: true,
+  });
+  const pay = vi.spyOn(actions, "withdraw");
+  const subscribe = session.feed.subscribe;
+  session.feed.subscribe = (_, status) => {
+    status("connecting");
+    return () => {};
+  };
+  const device = vi.spyOn(session, "device");
+  session.mode = "live";
+  vi.spyOn(composition, "recorded").mockResolvedValue(fakeSession("recorded"));
+  await show();
+  expect(device).not.toHaveBeenCalled();
+  await advance(9000);
+  expect(screen.getByText("Recorded season, not live")).toBeTruthy();
+  expect(pay).not.toHaveBeenCalled();
+  expect(document.querySelector(".balance, #cash, .payment, header .play")).toBeNull();
+  session.feed.subscribe = subscribe;
+  await click("Retry devnet");
+  await advance(500);
+  await advance(0);
+  expect(pay).toHaveBeenCalledOnce();
+  expect(screen.getByText("999.00 DEW")).toBeTruthy();
+});
+
+it.each(["retry", "unmount"])("M3-01 stops before the next send on %s", async (leave) => {
+  const { session, journal, owner, actions, store, show } = await setup();
+  const publish = stream(session, sample(300));
+  const { player } = await store.tradeState(owner);
+  const lookup = Promise.withResolvers<{ where: "base"; player: typeof player }>();
+  vi.spyOn(store, "locate").mockReturnValueOnce(lookup.promise);
+  await journal.save({
+    id: "a",
+    stage: "waiting",
+    owner,
+    amount: SHARE,
+    destination,
+    rejoin: true,
+  });
+  const pay = vi.spyOn(actions, "withdraw");
+  await show();
+  expect(screen.getByText(/Step 3 of 5/)).toBeTruthy();
+  if (leave === "retry") {
+    await publish(sample(301), false);
+    vi.mocked(composition.compose).mockResolvedValue(fakeSession("recorded"));
+    await click("Retry");
+  } else cleanup();
+  lookup.resolve({ where: "base", player });
+  await advance(500);
+  expect(pay).not.toHaveBeenCalled();
+  expect((await journal.load())?.stage).toBe("waiting");
+  expect(document.querySelector(".balance")).toBeNull();
+});
+
+it("M3-01 reconciles a submitted payment after unmount without resending", async () => {
+  const { journal, actions, show } = await setup();
+  const reply = Promise.withResolvers<void>();
+  const send = actions.withdraw;
+  const pay = vi.spyOn(actions, "withdraw").mockImplementation(async (...args) => {
+    await send(...args);
+    await reply.promise;
+  });
+  const rejoin = vi.spyOn(actions, "rejoin");
+  const status = vi.spyOn(actions, "status");
+  await show();
+  await requestCash();
+  cleanup();
+  reply.resolve();
+  await advance(0);
+  expect(rejoin).not.toHaveBeenCalled();
+  expect((await journal.load())?.pending?.signature).toBe("practicePayment");
+  await show();
+  expect(status).toHaveBeenCalledOnce();
+  expect(pay).toHaveBeenCalledOnce();
+  expect(screen.getByText("876.55 DEW")).toBeTruthy();
+});
+
+it("M3-02 reports only net profit after harvest", async () => {
+  const { session, store, owner, show } = await setup();
+  const { market } = await fakeSession("result").feed.snapshot();
+  stream(session, market);
+  const player = {
+    ...emptyPlayer(owner),
+    seasonId: market.seasonId,
+    invested: 100n * SHARE,
+    proceeds: 101850000n,
+  };
+  vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player });
+  await show();
+  expect(screen.getByText("Your season · +1.85 DEW")).toBeTruthy();
+  expect(screen.queryByText(/Your payout/)).toBeNull();
+});
+
+it("M3-03 uses half a DEW as soon as coverage is impossible", async () => {
+  const { session, store, owner, show } = await setup();
+  const m = { ...sample(805), coveredSeconds: 61 };
+  const publish = stream(session, m);
+  const player = { ...emptyPlayer(owner), seasonId: m.seasonId, storm: 10n * SHARE };
+  vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player });
+  await show();
+  expect(screen.getAllByText(/if it ended now/)).toHaveLength(2);
+  await publish({ ...m, lastAt: m.lastAt + 1n });
+  expect(screen.queryByText(/too many prices/i)).toBeNull();
+  const gap = { ...m, lastAt: m.lastAt + 2n };
+  await publish(gap);
+  expect(screen.getByText(/too many prices.*both sides will pay 0\.50/i)).toBeTruthy();
+  for (const side of ["storm", "calm"] as const) {
+    const order = document.querySelector(`.order.${side}`);
+    const quote = card(gap, player, side, 10n * SHARE);
+    expect(quote.atBell).toBe(quote.out / 2n);
+    expect(order?.textContent).toContain(format(quote.out / 2n));
+    expect(order?.textContent).not.toMatch(/up to|if it ended now/i);
+  }
+  expect(document.querySelector(".holding b")?.textContent).toMatch(/5\.00\sDEW/);
+  expect(drawingSecond({ ...sample(1200), coveredSeconds: 99 }, false)).toBeNull();
+});
+
+it("M3-05 includes the old season harvest in Max and cash out", async () => {
+  const { owner, session, store, actions, show } = await setup();
+  const settled = (await fakeSession("result").feed.snapshot()).market.results[0];
+  const result = { ...settled, stormPpm: 5000n, escrow: 8n * SHARE };
+  const market = { ...sample(405), seasonId: 2n, results: [result] };
+  stream(session, market);
+  const player = { ...emptyPlayer(owner), balance: 0n, seasonId: 1n, storm: 1474949494n };
+  vi.spyOn(store, "tradeState").mockResolvedValue({ player, market });
+  const locate = vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player });
+  const buy = vi.spyOn(actions, "buy").mockRejectedValue(new GameError("TradingClosed"));
+  const harvest = vi.spyOn(actions, "harvest").mockImplementation(async () => {
+    locate.mockResolvedValue({
+      where: "rollup",
+      player: { ...player, storm: 0n, balance: 7374747n },
+    });
+  });
+  vi.spyOn(actions, "exit").mockRejectedValue(Error("stop after harvest"));
+  await show();
+  expect(document.querySelector(".holding")?.textContent).toMatch(/season 1/i);
+  await click("Max");
+  await click(/It will shake/);
+  expect(buy).toHaveBeenCalledWith(owner, "storm", 7374747n, expect.any(BigInt));
+  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
+  fireEvent.change(screen.getByPlaceholderText("Available 7.374747"), {
+    target: { value: "7.374747" },
+  });
+  await click("Send DEW");
+  expect(harvest).toHaveBeenCalledOnce();
+  expect(actions.exit).toHaveBeenCalledOnce();
+});
+
+it("M3-06 allows cancellation after destination reads fail", async () => {
+  const { actions, show, journal } = await setup();
+  actions.validateDestination = vi.fn().mockRejectedValue(Error("offline"));
+  await show();
+  await requestCash();
+  await advance(600);
+  expect(screen.getByRole("alert").textContent).toMatch(/destination/i);
+  await click("Back to the garden");
+  expect((await journal.load())?.cancelled).toBe(true);
+  expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+});
+
+it("M3-07 distinguishes stale prices from a frozen connection", async () => {
+  const { session, show } = await setup();
+  const m = sample(300);
+  const stale = (seconds: bigint) => ({
+    ...m,
+    lastAt: m.lastAt + seconds,
+    meter: { ...m.meter, staleTicks: seconds * 10n },
+  });
+  const publish = stream(session, stale(6n));
+  await show();
+  expect(screen.getByText("Price feed paused")).toBeTruthy();
+  for (let i = 7n; i <= 11n; i++) {
+    await advance(750);
+    await publish(stale(i));
+  }
+  expect(screen.getByText("Price feed paused")).toBeTruthy();
+  expect(screen.getByText("49s left")).toBeTruthy();
+  const buy = () => screen.getByRole("button", { name: /It will shake/ }) as HTMLButtonElement;
+  expect(buy().disabled).toBe(false);
+  await publish(sample(500), false);
+  await publish(sample(600), false);
+  expect(screen.getByText(/Frozen/)).toBeTruthy();
+  expect(screen.getByText("49s left")).toBeTruthy();
+  expect(document.querySelector(".panel b")?.textContent).toBe("300");
+  expect(buy().disabled).toBe(true);
+  await publish(sample(610));
+  expect(screen.getByText("Live")).toBeTruthy();
+  await publish({ ...stale(10n), phase: "idle" });
+  expect(screen.getByText("Price feed paused")).toBeTruthy();
+  expect(buy().disabled).toBe(true);
+  expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+});
+
+it("M3-08 marks positions at net sell quotes and labels pool estimates", async () => {
+  const { session, owner, actions, show, store } = await setup();
+  await actions.buy(owner, "storm", 1000n * SHARE, 0n);
+  const { market, player } = await store.tradeState(owner);
+  const publish = stream(session, market);
+  const sale = quoteSell(market, player, market.lastAt, "storm", player.storm);
+  if (!sale.ok) throw Error();
+  await show();
+  expect(screen.getByText(`Your position · ${format(sale.out)} DEW`)).toBeTruthy();
+  expect(screen.getByText(`P&L ${format(sale.out - player.invested)}`)).toBeTruthy();
+  await publish({ ...market, lastAt: market.openedAt + 90n, coveredSeconds: 90, filled: 90 });
+  expect(document.querySelector(".holding")?.textContent).toContain("at pool price");
+  await openRankings();
+  expect(document.querySelector("th:last-child")?.textContent).toContain("at pool price");
+});
+
+it("M3-16 warns before emptying a player and starts a new one", async () => {
+  const { session, journal, owner, actions, show } = await setup();
+  const join = vi.spyOn(actions, "join");
+  await show();
+  fireEvent.click(screen.getByText("Take your DEW home"));
+  fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
+  fireEvent.change(screen.getByLabelText("DEW amount"), { target: { value: "1000" } });
+  expect(screen.getByText(/leave this player with 0 DEW/i)).toBeTruthy();
+  await click("Send DEW");
+  await click("Start again with a new player · +1,000 DEW");
+  await advance(200);
+  expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+  expect(screen.queryByText(/DEW sent/)).toBeNull();
+  const next = await session.device(false);
+  expect(next?.owner).not.toBe(owner);
+  expect(join).toHaveBeenCalledWith(next?.owner);
+  expect(await next?.journal.load()).toBeUndefined();
+  expect(await journal.load()).toMatchObject({ owner, stage: "done" });
+});
+
+async function openRankings() {
+  const section = document.querySelector("details#leaderboard") as HTMLDetailsElement;
+  await act(async () => {
+    section.open = true;
+    fireEvent(section, new Event("toggle"));
+  });
+}
+
+it("M3-17 clears the old rankings before the new scan returns", async () => {
+  const { session, show, store } = await setup();
+  const publish = stream(session, sample(400));
+  const scan = vi.spyOn(store, "leaderboard");
+  await show();
+  await openRankings();
+  expect(screen.getByText("Aster · bot")).toBeTruthy();
+  const next = Promise.withResolvers<never[]>();
+  scan.mockReturnValueOnce(next.promise);
+  await publish({ ...sample(0), seasonId: 2n });
+  expect(screen.queryByText("Aster · bot")).toBeNull();
+  expect(scan).toHaveBeenCalledTimes(2);
+  next.resolve([]);
+  await advance(0);
+  expect(screen.getByText("No positions yet.")).toBeTruthy();
+});
+
+it("M3-19 distinguishes the 0.50 line from the expectation and removes void directions", async () => {
+  const { session, show } = await setup();
+  const market = sample(360);
+  const publish = stream(session, market);
+  await show();
+  const v = plate(market);
+  expect(screen.getByText("0.50 line")).toBeTruthy();
+  expect(document.querySelector(".ruler .strikeLine")?.getAttribute("x1")).toBe(
+    `${(v.line / v.scale) * 100}%`,
+  );
+  expect(document.querySelector("g.expected svg")?.getAttribute("x")).toBe(
+    `${((v.expected ?? 0) / v.scale) * 100}%`,
+  );
+  await publish((await fakeSession("void").feed.snapshot()).market);
+  expect(screen.queryByText(/pays more/)).toBeNull();
+  expect(screen.getByText(/^both sides pay 0.50$/i)).toBeTruthy();
+});
+
+it("M3-20 labels accepted samples as fresh readings", async () => {
+  const { show } = await setup();
+  await show();
+  expect(screen.getByText("Fresh readings").querySelector("b")?.textContent).toMatch(/^57\d$/);
+});
+
+it("M3-25 names each sale with side, shares and proceeds", async () => {
+  const { actions, owner, store, show } = await setup();
+  await actions.buy(owner, "storm", 10n * SHARE, 0n);
+  await actions.buy(owner, "calm", 10n * SHARE, 0n);
+  const { market, player } = await store.tradeState(owner);
+  await show();
+  for (const side of ["storm", "calm"] as const) {
+    const sale = quoteSell(market, player, market.lastAt, side, player[side]);
+    if (!sale.ok) throw Error();
+    expect(
+      screen.getByRole("button", {
+        name: `Sell · ${format(player[side])} ${names[side]} shares for ${format(sale.out)} DEW`,
+      }),
+    ).toBeTruthy();
+  }
+});
+
+it("M3-30 waits for the configured trading fee and qualifies the new player grant", async () => {
+  const { show, session } = await setup(false);
+  const m = sample(200);
+  stream(session, { ...m, config: { ...m.config, feePpm: 20000n } });
+  const page = render(<App />);
+  expect(document.querySelector("#guide")?.textContent).not.toMatch(/\bfee\b/i);
+  page.unmount();
+  await show();
+  expect(document.querySelector("#guide")?.textContent).toMatch(
+    /2(?:\.00)?% trading fee.*treasury/i,
+  );
+  expect(document.querySelector("header .play")?.textContent).toMatch(/new player/i);
+  expect(document.querySelector(".tradeNote")?.textContent).not.toMatch(/Play for 1,000/);
+});
+
+it.each([
+  [SOL_USD, "SOL/USD"],
+  [WIF, "Cy6K…8A7x"],
+] as const)("M3-11 labels the configured price feed as %s", async (feed, label) => {
+  const config = await createConfig({ admin: SYSTEM_PROGRAM, feed });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ...config, bots: [] }));
+  const live = await composition.connect();
+  const practice = fakeSession("live");
+  live.feed = practice.feed;
+  live.positions = practice.positions;
+  live.device = practice.device;
+  vi.spyOn(composition, "compose").mockResolvedValue(live);
+  render(<App />);
+  await advance(300);
+  expect(document.querySelector(".log strong")?.textContent).toBe(label);
+  if (feed !== SOL_USD) expect(document.body.textContent).not.toContain("SOL/USD");
+});
+
+it("M3-01 abandons a trade during the final quote read", async () => {
+  const { store, show, owner, actions } = await setup();
+  const state = await store.tradeState(owner);
+  const read = Promise.withResolvers<typeof state>();
+  vi.spyOn(store, "tradeState").mockReturnValueOnce(read.promise);
+  const buy = vi.spyOn(actions, "buy");
+  await show();
+  await click(/It will shake/);
+  cleanup();
+  read.resolve(state);
+  await advance(0);
+  expect(buy).not.toHaveBeenCalled();
+});
+
+it("M3-16 keeps the minimum trade playable and respects join limits below it", async () => {
+  const { store, show, owner, actions } = await setup();
+  const player = { ...emptyPlayer(owner), balance: 10000n };
+  vi.spyOn(store, "locate").mockResolvedValueOnce({ where: "rollup", player });
+  await show();
+  expect(screen.queryByText(/Start again/)).toBeNull();
+  cleanup();
+  vi.spyOn(store, "locate").mockResolvedValueOnce({
+    where: "rollup",
+    player: { ...player, balance: 9999n },
+  });
+  vi.spyOn(actions, "join").mockRejectedValueOnce(new GameError("limit", "Join limit reached."));
+  await show();
+  await click(/Start again/);
+  expect(screen.getByRole("alert").textContent).toBe("Join limit reached.");
+  expect(screen.queryByText("1,000.00 DEW")).toBeNull();
+});
+
+it("M3-07 holds the displayed balance until the market reconnects", async () => {
+  const { session, actions, show } = await setup();
+  const publish = stream(session, (await session.feed.snapshot()).market);
+  const reply = Promise.withResolvers<void>();
+  const buy = actions.buy;
+  vi.spyOn(actions, "buy").mockImplementation(async (...args) => {
+    const trade = await buy(...args);
+    await reply.promise;
+    return trade;
+  });
+  await show();
+  await click(/It will shake/);
+  await publish(sample(590), false);
+  reply.resolve();
+  await advance(500);
+  expect(screen.getByText("1,000.00 DEW")).toBeTruthy();
+  expect(screen.queryByText(/Bought/)).toBeNull();
+  await publish(sample(605));
+  expect(screen.getByText("990.00 DEW")).toBeTruthy();
+});
+
+it("M3-06 distinguishes preparation from an unconfirmed payment", async () => {
+  const { actions, show, journal } = await setup();
+  vi.spyOn(actions, "withdraw").mockRejectedValueOnce(Error("offline"));
+  await show();
+  await requestCash();
+  expect(screen.getByRole("alert").textContent).toMatch(/prepare the payment/i);
+  await click("Back to the garden");
+  expect((await journal.load())?.cancelled).toBe(true);
+});
+
+it("M3-06 allows cancellation during a scheduled pre-exit retry", async () => {
+  const { actions, show, journal } = await setup();
+  const exit = vi.spyOn(actions, "exit");
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ error: "network", retryAfterSeconds: 4 }, { status: 503 }),
+  );
+  actions.validateDestination = checkCapacity;
+  await show();
+  await requestCash();
+  await click("Back to the garden");
+  await advance(5000);
+  expect((await journal.load())?.cancelled).toBe(true);
+  expect(exit).not.toHaveBeenCalled();
 });

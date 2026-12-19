@@ -1,6 +1,6 @@
 import type { Connection, Snapshot } from "@volgarden/application";
 import { type MarketView, type PlayerView, SEASON_SECONDS } from "@volgarden/domain";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { compose, recorded } from "./composition";
 import { type Observation, observe } from "./model";
 import type { Device, Session } from "./session";
@@ -49,8 +49,7 @@ const initial: Page = { age: 0, frozen: false, unavailable: false, players: [], 
 export function useFeed() {
   const tape = useRef<Observation | undefined>(undefined);
   const [page, setPage] = useState(initial);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let closed = false;
     let current: Session | undefined;
     let status: Connection = "connecting";
@@ -64,8 +63,6 @@ export function useFeed() {
     let unsubscribe = () => {};
     let timer: ReturnType<typeof setTimeout>;
     let dirty = false;
-    tape.current = undefined;
-    setPage(initial);
     const scan = async (session: Session) => {
       if (polling || status !== "online" || !tape.current) return;
       const season = tape.current.market.seasonId;
@@ -92,13 +89,18 @@ export function useFeed() {
       }
     };
     const update = () => {
-      if (!current) return;
+      if (!current || !tape.current) return;
       const now = Date.now();
       const frozen =
         current.mode !== "recorded" && !!received && (status !== "online" || now - received > 3500);
+      const age = Math.max(0, Math.floor((now - received) / 1000));
+      if (frozen && chainNow !== undefined) {
+        setPage((last) => (last.frozen && last.age === age ? last : { ...last, frozen, age }));
+        return;
+      }
       if (!frozen && now - lastPoll > 1250) void scan(current);
-      const market = tape.current?.market;
-      const reading = market && !frozen ? current.time.now(market, current.clock) : chainNow;
+      const market = tape.current.market;
+      const reading = current.time.now(market, current.clock);
       if (!dirty && !frozen && reading === chainNow) return;
       chainNow = reading;
       dirty = false;
@@ -111,12 +113,13 @@ export function useFeed() {
         players,
         frozen,
         scanFailed,
-        age: Math.max(0, Math.floor((now - received) / 1000)),
+        age,
       });
     };
     const interval = setInterval(update, 250);
     const deliver = ({ market, slot }: Snapshot) => {
       if (closed || !current || (current.mode !== "recorded" && slot < lastSlot)) return;
+      if (tape.current && status !== "online") return;
       lastSlot = slot;
       current.time.now(market, current.clock);
       const last = tape.current?.market;
@@ -130,11 +133,14 @@ export function useFeed() {
       // Re-reading an unchanged snapshot on reconnect does not make it newer.
       if (
         !last ||
+        last.lastAt !== market.lastAt ||
+        last.meter.staleTicks !== market.meter.staleTicks ||
         last.meter.samples !== market.meter.samples ||
         last.phase !== market.phase ||
         last.seasonId !== market.seasonId
       )
         received = Date.now();
+      else if (current.mode !== "recorded" && Date.now() - received > 3500) return;
       tape.current = observe(tape.current, market);
       dirty = true;
       clearTimeout(timer);
@@ -153,10 +159,16 @@ export function useFeed() {
         return;
       }
       current = session;
-      unsubscribe = session.feed.subscribe(deliver, (value) => {
-        status = value;
-        dirty = true;
-      });
+      unsubscribe = session.feed.subscribe(
+        (snapshot) => {
+          if (current === session) deliver(snapshot);
+        },
+        (value) => {
+          if (current !== session) return;
+          status = value;
+          dirty = true;
+        },
+      );
     };
     const fallback = async (reason?: unknown) => {
       if (closed || received) return;
@@ -186,6 +198,6 @@ export function useFeed() {
       unsubscribe();
       current?.close();
     };
-  }, [attempt]);
-  return { ...page, tape, retry: () => setAttempt((n) => n + 1) };
+  }, []);
+  return { ...page, tape };
 }

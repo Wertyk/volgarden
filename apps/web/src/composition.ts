@@ -41,6 +41,8 @@ export async function connect(origin = ""): Promise<Session> {
   });
   if (config.market !== raw.market || config.mint !== raw.mint) throw Error("Market mismatch");
   const clients = createClients(config);
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const feed = new SolanaMarketFeed(config, clients.rollup);
   const store = new SolanaPlayerStore(config, clients);
   const bots = raw.bots;
@@ -59,6 +61,7 @@ export async function connect(origin = ""): Promise<Session> {
   });
   return {
     mode: "live",
+    feedAddress: config.feed,
     time: new ChainTime(),
     clock: systemClock,
     rollupRpc: config.rollupRpc,
@@ -82,6 +85,7 @@ export async function connect(origin = ""): Promise<Session> {
           await checkCapacity();
         }
         override async join(owner: string) {
+          signal.throwIfAborted();
           const signature = await post("join", { owner });
           if (signature) sent?.({ signature, layer: "base" });
         }
@@ -91,6 +95,7 @@ export async function connect(origin = ""): Promise<Session> {
         sponsored: {
           sponsor: address(raw.sponsor),
           send: async (kind, transaction) => {
+            signal.throwIfAborted();
             const signature = await post(kind, { transaction });
             if (!signature) throw Error("No confirmation");
             sent?.({ signature, layer: "base" });
@@ -98,6 +103,21 @@ export async function connect(origin = ""): Promise<Session> {
           },
         },
       });
+      // Signing and blockhash reads can outlive the page. Check again at
+      // the sender's last hook before broadcasting any rollup instruction.
+      const { rollup } = actions.senders;
+      const send = rollup.send.bind(rollup);
+      rollup.send = (payer, instructions, save, hashes) =>
+        send(
+          payer,
+          instructions,
+          async (tx) => {
+            signal.throwIfAborted();
+            await save?.(tx);
+            signal.throwIfAborted();
+          },
+          hashes,
+        );
       return {
         owner: signer.address,
         game: { actions, store, clock: systemClock },
@@ -106,7 +126,10 @@ export async function connect(origin = ""): Promise<Session> {
         validAddress: isAddress,
       };
     },
-    close: () => events?.close(),
+    close() {
+      lifetime.abort();
+      events?.close();
+    },
   };
 }
 
@@ -120,7 +143,8 @@ export async function compose(): Promise<Session> {
 
 export async function recorded(): Promise<Session> {
   const recording = await retryRead(systemClock, async () => {
-    const response = await fetch("/season.json", { signal: AbortSignal.timeout(4000) });
+    // Even the uncompressed 1.6 MB replay needs about 13 s at 1 Mbit/s.
+    const response = await fetch("/season.json", { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Notice("Recording unavailable");
     return response.text();
   });

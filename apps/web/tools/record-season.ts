@@ -1,18 +1,26 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import type { PlayerView } from "@volgarden/domain";
 import { connect } from "../src/composition";
-import { encode, type Recording, recordSeason } from "../src/recording";
+import { botEvents, decode, encode, type Recording, recordSeason } from "../src/recording";
 
+const output = new URL("../public/season.json", import.meta.url);
+const existing = await readFile(output, "utf8").then(decode, (error) => {
+  if (error.code !== "ENOENT") throw error;
+  return undefined;
+});
 const origin = new URL(process.argv[2] ?? "http://localhost:8080").origin;
 const session = await connect(origin);
-// Node has no native EventSource. Drain the SSE response to count as a visitor.
+// Node has no native EventSource. Reconnect for the current bot roster.
 const controller = new AbortController();
 const keepAwake = async () => {
   while (!controller.signal.aborted) {
     try {
       const response = await fetch(`${origin}/api/live`, { signal: controller.signal });
-      if (response.body) await response.body.pipeTo(new WritableStream());
+      if (response.body)
+        await response.body
+          .pipeThrough(new TextDecoderStream())
+          .pipeTo(new WritableStream({ write: botEvents(session) }));
     } catch {
       if (controller.signal.aborted) return;
     }
@@ -20,7 +28,7 @@ const keepAwake = async () => {
   }
 };
 void keepAwake();
-const record = recordSeason(session);
+const record = recordSeason(session, existing);
 let players: PlayerView[] | undefined;
 let polling = false;
 const refresh = async () => {
@@ -34,7 +42,7 @@ const refresh = async () => {
     polling = false;
   }
 };
-console.log("Watching SOL/USD. Waiting for the next full season.");
+console.log("Waiting for the next full season.");
 const timer = setInterval(refresh, 1100);
 let stop: () => void = () => {};
 try {
@@ -61,9 +69,10 @@ try {
     `Season ${last.market.seasonId}: ${last.ms} ms, draw ${last.ms - draw.ms} ms, bell ${last.market.results[0].bell}s, ${bytes} bytes gzip`,
   );
   if (bytes >= 400000) throw Error("Recording exceeds the 400 KB gzip budget");
-  const output = new URL("../public/season.json", import.meta.url);
+  const temporary = new URL(`season-${process.pid}.tmp`, output);
   await mkdir(new URL(".", output), { recursive: true });
-  await writeFile(output, raw);
+  await writeFile(temporary, raw);
+  await rename(temporary, output);
   console.log("Saved", log.entries.length, "observations to public/season.json");
 } finally {
   controller.abort();
