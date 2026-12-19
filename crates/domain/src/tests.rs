@@ -19,8 +19,13 @@ fn init_requires_a_zero_account_and_valid_config() {
     assert_eq!(m.init(BANK, Config::zeroed()), Err(InvalidRateWindow));
     assert_eq!(m, MarketState::zeroed());
     let config = Config::new(1, 2 * PPM, 0, SEED_MIN).unwrap();
-    m.init(0, config).unwrap();
-    assert_eq!(m, MarketState::with_config(0, config));
+    assert_eq!(
+        m.init(MIN_INITIAL_TREASURY - 1, config),
+        Err(TreasuryTooSmall)
+    );
+    assert_eq!(m, MarketState::zeroed());
+    m.init(MIN_INITIAL_TREASURY, config).unwrap();
+    assert_eq!(m, MarketState::with_config(MIN_INITIAL_TREASURY, config));
     let before = m;
     assert_eq!(m.init(BANK, Config::default()), Err(AlreadyInitialized));
     assert_eq!(m, before);
@@ -28,8 +33,8 @@ fn init_requires_a_zero_account_and_valid_config() {
     dirty.results[RESULT_SLOTS - 1].escrow = 1;
     assert_eq!(dirty.init(BANK, config), Err(AlreadyInitialized));
     let mut m = MarketState::zeroed();
-    m.init(BANK, config).unwrap();
-    assert_eq!(m.treasury, BANK);
+    m.init(MIN_INITIAL_TREASURY, config).unwrap();
+    assert_eq!(m.treasury, MIN_INITIAL_TREASURY);
     assert_eq!(m.config, config);
 }
 
@@ -46,10 +51,10 @@ fn only_complete_measured_seconds_warm_the_market_even_with_a_short_window() {
         }
         assert_eq!(m.meter.measured_seconds, 299);
         assert_eq!(m.meter.n, window.min(299));
-        m.record_tick(300, 0).unwrap();
+        m.record_tick(299, 0).unwrap();
         let before = (m, p);
-        assert_eq!(m.quote_buy(&p, 300, Storm, SHARE), Err(WarmingUp));
-        assert_eq!(m.buy(&mut p, 300, Storm, SHARE, 0), Err(WarmingUp));
+        assert_eq!(m.quote_buy(&p, 299, Storm, SHARE), Err(WarmingUp));
+        assert_eq!(m.buy(&mut p, 299, Storm, SHARE, 0), Err(WarmingUp));
         assert_eq!((m, p), before);
         m.record_tick(300, 101).unwrap();
         assert_eq!(m.meter.measured_seconds, 300);
@@ -123,7 +128,8 @@ fn capped_returns_gap_decay_and_stale_samples() {
     assert_eq!(m.meter.rate, 62_500_000_000_000);
     let mut expected = m;
     expected.meter.stale_ticks = 3;
-    m.record_stale_tick().unwrap();
+    expected.last_at = 12;
+    m.record_stale_tick(10).unwrap();
     m.record_tick(11, 0).unwrap();
     m.record_tick(12, -1).unwrap();
     assert_eq!(m, expected);
@@ -302,20 +308,20 @@ fn bell_tail_retry_first_callback_and_timeout() {
     let (mut m, mut p) = drawing();
     assert_eq!(m.request_bell(134), Err(RetryTooEarly));
     m.request_bell(135).unwrap();
-    assert_eq!(m.ring(0, [0; 32]), Err(WrongSeason));
+    assert_eq!(m.ring(0, [0; 32], 135), Err(WrongSeason));
     let mut seed = [0; 32];
     seed[..8].copy_from_slice(&299u64.to_le_bytes());
     // 90 + 299 % 30 = 119. Last covered second = 99. v = 0/120.
-    let r = m.ring(1, seed).unwrap();
+    let r = m.ring(1, seed, 136).unwrap();
     assert_eq!((r.bell, r.v, r.storm_ppm), (119, 0, 0));
     assert_eq!(m.checkpoints[119].price, 100);
-    assert_eq!(m.ring(1, seed), Err(NotDrawing));
+    assert_eq!(m.ring(1, seed, 136), Err(NotDrawing));
     assert_eq!(m.harvest(&mut p), Ok(0));
     let (mut m, _) = drawing();
     m.request_bell(719).unwrap();
     assert_eq!(m.void_expired(719), Err(BellNotExpired));
-    assert_eq!(m.request_bell(720), Err(BellExpired));
-    assert!(m.void_expired(720).unwrap().is_void().unwrap());
+    assert_eq!(m.request_bell(720), Ok(BellAction::Voided));
+    assert!(m.results[1].is_void().unwrap());
 }
 
 fn check_clock<T: core::fmt::Debug + Eq>(
@@ -358,6 +364,7 @@ fn every_timed_entry_point_clamps_backwards_time() {
     check_clock(m, p, |m, _, t| m.request_bell(t));
     m.record_tick(720, 101).unwrap();
     check_clock(m, p, |m, _, t| m.void_expired(t));
+    check_clock(m, p, |m, _, t| m.ring(1, [0; 32], t));
 }
 
 #[test]
@@ -461,7 +468,7 @@ fn either_outstanding_claims_or_escrow_protect_a_slot_at_open_and_settlement() {
         let (mut m, _) = drawing();
         m.results[1] = occupied;
         let before = m;
-        assert_eq!(m.ring(1, [0; 32]), Err(SlotOccupied));
+        assert_eq!(m.ring(1, [0; 32], 120), Err(SlotOccupied));
         assert_eq!(m, before);
     }
 }
@@ -498,7 +505,7 @@ fn nonzero_bell_uses_inclusive_seconds_and_excludes_later_returns() {
         m.record_tick(t, if t <= 90 { 101 } else { 200 }).unwrap();
     }
     m.request_bell(120).unwrap();
-    let r = m.ring(1, [0; 32]).unwrap();
+    let r = m.ring(1, [0; 32], 120).unwrap();
     // floor(10^14 / 91) = 1_098_901_098_901, K = 10^6.
     assert_eq!((r.bell, r.v, r.storm_ppm), (90, 1_098_901_098_901, 999_999));
     // floor(1970295 * 999999 / 10^6)
@@ -566,4 +573,174 @@ fn perfect_square_and_fee_rounding_boundaries() {
     assert_eq!(math::fee(100, 10_000), Ok(1));
     assert_eq!(math::fee(101, 10_000), Ok(2));
     assert_eq!(math::fee(10_000, 999_999), Err(FeeConsumesTrade));
+}
+
+#[test]
+fn settlement_orders_at_the_deadline() {
+    // 0 callback, 1 request, 2 explicit void. A callback before the first
+    // request cannot draw, but even that path must void at the deadline.
+    for drawing in [false, true] {
+        let (mut base, _) = open();
+        for t in 0..100 {
+            base.record_tick(t, 100).unwrap();
+        }
+        if drawing {
+            base.request_bell(500).unwrap();
+        }
+        for now in [719, 720, 721] {
+            let mut reference = None;
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let mut m = base;
+                for action in order {
+                    let before = m;
+                    let result = match action {
+                        0 => m.ring(1, [0; 32], now).map(|_| ()),
+                        1 => m.request_bell(now).map(|_| ()),
+                        _ => m.void_expired(now).map(|_| ()),
+                    };
+                    if before.phase() == Ok(Phase::Idle)
+                        || (now == 719
+                            && (action == 2 || (action == 0 && before.phase() == Ok(Phase::Live))))
+                    {
+                        assert!(result.is_err());
+                        assert_eq!(m, before);
+                    } else {
+                        result.unwrap();
+                        if now >= 720 {
+                            assert_eq!(m.phase(), Ok(Phase::Idle));
+                            assert_eq!(m.results[1].storm_ppm, PPM / 2);
+                            assert!(m.results[1].is_void().unwrap());
+                        }
+                    }
+                }
+                if now == 719 && m.phase() == Ok(Phase::Drawing) {
+                    m.ring(1, [0; 32], now).unwrap();
+                }
+                assert_eq!(m.phase(), Ok(Phase::Idle));
+                let payout = (m.results[1], m.treasury);
+                assert_eq!(*reference.get_or_insert(payout), payout);
+                assert_eq!(m.results[1].void_reason, if now >= 720 { 2 } else { 0 });
+                assert_eq!(m.results[1].void, u8::from(now >= 720));
+                assert_eq!(m.last_at, now);
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_vrf_transactions_do_not_lock_live_market() {
+    let (mut m, mut p) = open();
+    for t in 0..100 {
+        m.record_tick(t, 100).unwrap();
+    }
+    for t in [120, 450, 719] {
+        let mut rolled_back = m;
+        assert_eq!(
+            rolled_back.request_bell(t),
+            Ok(BellAction::RequestRandomness)
+        );
+    }
+    assert_eq!(m.void_expired(719), Err(BellNotExpired));
+    assert!(m.void_expired(720).unwrap().is_void().unwrap());
+    assert!(m.harvest(&mut p).unwrap() > 0);
+}
+
+#[test]
+fn opening_closes_the_pending_second_once() {
+    let mut m = MarketState::new(BANK);
+    for t in -299..=0 {
+        m.record_tick(t, 100).unwrap();
+    }
+    m.record_tick(0, 101).unwrap();
+    let mut after = m;
+    let mut p = PlayerState::new(GRANT);
+    let quote = after.quote_buy(&p, 1, Storm, SHARE).unwrap();
+    assert_eq!(after, m);
+    assert_eq!(after.buy(&mut p, 1, Storm, SHARE, u64::MAX), Err(Slippage));
+    assert_eq!(after, m);
+    assert_eq!(after.buy(&mut p, 1, Storm, SHARE, 0), Ok(quote));
+    after.record_tick(1, 101).unwrap();
+    m.record_tick(1, 101).unwrap();
+    m.buy(&mut PlayerState::new(GRANT), 1, Storm, SHARE, 0)
+        .unwrap();
+    assert_eq!(quote.k, after.k);
+    assert_eq!(after.k, 100_000_000_000_000 / 300);
+    assert_eq!(m.k, after.k);
+    assert_eq!(m.meter, after.meter);
+    assert_eq!(after.meter.measured_seconds, 300);
+}
+
+#[test]
+fn stale_tick_prevents_trading_on_clock_rollback() {
+    let (mut m, mut p) = open();
+    m.record_tick(89, 101).unwrap();
+    let mut expected = m;
+    expected.last_at = 90;
+    expected.meter.stale_ticks += 1;
+    m.record_tick(90, 0).unwrap();
+    assert_eq!(m.buy(&mut p, 89, Storm, SHARE, 0), Err(TradingClosed));
+    assert_eq!(m, expected);
+}
+
+#[test]
+fn publication_is_checked_at_tick_and_open() {
+    for age in [-3, -2, 0, 5, 6] {
+        assert_eq!(is_fresh(0, -age), (-2..=5).contains(&age));
+    }
+    assert!(!is_fresh(i64::MAX, i64::MIN));
+    assert!(!is_fresh(i64::MIN, i64::MAX));
+    let (mut m, mut p) = fresh();
+    m.record_price(1, 200, -4).unwrap();
+    m.record_price(1, 300, 4).unwrap();
+    assert_eq!((m.meter.prev_price, m.published_at), (200, -4));
+    assert!(m.quote_buy(&p, 1, Calm, SHARE).is_ok());
+    assert_eq!(m.quote_buy(&p, 2, Calm, SHARE), Err(StalePrice));
+    assert_eq!(m.buy(&mut p, 2, Calm, SHARE, 0), Err(StalePrice));
+}
+
+#[test]
+fn unchanged_opening_tick_after_a_gap_gives_the_same_strike() {
+    let (mut base, p) = fresh();
+    base.record_price(0, 101, 2).unwrap();
+    for now in 2..=7 {
+        let (mut before, mut after) = (base, base);
+        let (mut a, mut b) = (p, p);
+        before.record_tick(now, 101).unwrap();
+        before.buy(&mut a, now, Storm, SHARE, 0).unwrap();
+        let q = after.quote_buy(&b, now, Storm, SHARE).unwrap();
+        after.buy(&mut b, now, Storm, SHARE, 0).unwrap();
+        assert_eq!(q.k, before.k);
+        assert_eq!(after.k, before.k);
+        after.record_tick(now, 101).unwrap();
+        assert_eq!(after.meter, before.meter);
+
+        // A subsequent move must still be spread over the real observation gap.
+        let mut delayed = base;
+        let mut c = p;
+        delayed.buy(&mut c, now, Storm, SHARE, 0).unwrap();
+        delayed.record_tick(now + 1, 102).unwrap();
+        let mut uninterrupted = base;
+        uninterrupted.record_tick(now + 1, 102).unwrap();
+        assert_eq!(delayed.meter, uninterrupted.meter);
+    }
+}
+
+#[test]
+fn deadline_precedes_coverage_and_never_voids_another_season() {
+    let (mut m, _) = open();
+    let before = m;
+    assert_eq!(m.ring(0, [0; 32], 720), Err(WrongSeason));
+    assert_eq!(m, before);
+    assert_eq!(m.request_bell(720), Ok(BellAction::Voided));
+    assert_eq!(m.results[1].void_reason, 2);
+    let mut early = before;
+    assert_eq!(early.request_bell(719), Ok(BellAction::Voided));
+    assert_eq!(early.results[1].void_reason, 1);
 }

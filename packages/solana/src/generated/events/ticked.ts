@@ -45,6 +45,7 @@ export function getTickedEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type TickedEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   sample: bigint;
   second: number;
@@ -55,6 +56,7 @@ export type TickedEvent = {
 
 export type TickedEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   sample: number | bigint;
   second: number;
@@ -68,6 +70,7 @@ export function getTickedEventEncoder(): FixedSizeEncoder<TickedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["sample", getU64Encoder()],
       ["second", getU8Encoder()],
@@ -84,6 +87,7 @@ export function getTickedEventDecoder(): FixedSizeDecoder<TickedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["sample", getU64Decoder()],
       ["second", getU8Decoder()],

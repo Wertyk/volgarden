@@ -52,8 +52,10 @@ pub fn request(ctx: Context<RingBell>) -> Result<()> {
             .iter()
             .find(|r| r.season_id == season_id)
             .ok_or(GardenError::ResultMissing)?;
-        return settled(a.market.key(), result, collateral, [0; 32]);
+        let result = *result;
+        return settled(a.market.key(), &m, &result, collateral, [0; 32]);
     }
+    let at = state.last_at;
     let attempt = m.bell_attempt.checked_add(1).ok_or(GardenError::Overflow)?;
     m.bell_attempt = attempt;
     drop(m);
@@ -79,6 +81,7 @@ pub fn request(ctx: Context<RingBell>) -> Result<()> {
     a.invoke_signed_vrf(&a.payer.to_account_info(), &ix)?;
     emit!(BellRequested {
         market: a.market.key(),
+        at,
         season_id,
         attempt
     });
@@ -88,10 +91,14 @@ pub fn request(ctx: Context<RingBell>) -> Result<()> {
 pub fn callback(ctx: Context<OnBell>, randomness: [u8; 32], season_id: u64) -> Result<()> {
     let mut m = ctx.accounts.market.load_mut()?;
     let collateral = m.state.collateral;
-    match m.domain().ring(season_id, randomness) {
+    match m
+        .domain()
+        .ring(season_id, randomness, Clock::get()?.unix_timestamp)
+    {
         Err(MarketError::NotDrawing | MarketError::WrongSeason) => Ok(()),
         result => settled(
             ctx.accounts.market.key(),
+            &m,
             &checked(result)?,
             collateral,
             randomness,
@@ -103,14 +110,24 @@ pub fn timeout(ctx: Context<VoidSeason>) -> Result<()> {
     let mut m = ctx.accounts.market.load_mut()?;
     let collateral = m.state.collateral;
     let result = checked(m.domain().void_expired(Clock::get()?.unix_timestamp))?;
-    settled(ctx.accounts.market.key(), &result, collateral, [0; 32])
+    settled(ctx.accounts.market.key(), &m, &result, collateral, [0; 32])
 }
 
-fn settled(market: Pubkey, r: &SeasonResult, collateral: u64, randomness: [u8; 32]) -> Result<()> {
+fn settled(
+    market: Pubkey,
+    m: &Market,
+    r: &SeasonResult,
+    collateral: u64,
+    randomness: [u8; 32],
+) -> Result<()> {
     emit!(SeasonSettled {
         market,
+        at: m.state.last_at,
         season_id: r.season_id,
-        randomness,
+        randomness: if r.void != 0 { [0; 32] } else { randomness },
+        covered_seconds: m.state.covered_seconds,
+        samples: m.season_samples,
+        void_reason: r.void_reason,
         bell: r.bell,
         v: r.v,
         k: r.k,

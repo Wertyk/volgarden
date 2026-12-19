@@ -12,7 +12,7 @@ macro_rules! domain_errors {
             MarketBusy = 100,
             #[msg("The crank address or schedule state is invalid")]
             InvalidSchedule = 101,
-            #[msg("The last tick was at most 100 slots ago")]
+            #[msg("The last tick was fewer than 100 slots ago")]
             CrankActive = 102,
             #[msg("The destination must be different from the vault")]
             VaultDestination = 103,
@@ -70,4 +70,5 @@ domain_errors! {
     InvalidCheckpoint = 35 => "Checkpoint is outside the season",
     FeeConsumesTrade = 36 => "Fee consumes the entire trade",
     AlreadyInitialized = 37 => "Market state has already been initialized",
+    TreasuryTooSmall = 38 => "Initial treasury must be at least 100,000 DEW",
 }

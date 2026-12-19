@@ -2,6 +2,9 @@ use crate::{math, MarketError::*, *};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Quote {
+    pub k: u64,
+    /// Background rate used for the opening strike, or current rate while live.
+    pub rate: u64,
     /// Shares on a buy, net DEW on a sale.
     pub out: u64,
     pub fee: u64,
@@ -15,7 +18,7 @@ struct Trade {
     player: PlayerState,
     treasury: u64,
     season_id: u64,
-    k: u64,
+    opening_meter: Option<Meter>,
     storm: u64,
     calm: u64,
     collateral: u64,
@@ -30,13 +33,15 @@ impl Trade {
             player: *player,
             treasury: market.treasury,
             season_id: market.season_id,
-            k: market.k,
+            opening_meter: None,
             storm: market.storm_reserve,
             calm: market.calm_reserve,
             collateral: market.collateral,
             positions: market.open_positions,
             result: None,
             quote: Quote {
+                k: market.k,
+                rate: market.meter.rate,
                 out: 0,
                 fee: 0,
                 harvested: None,
@@ -48,10 +53,15 @@ impl Trade {
         if market.meter.samples == 0 || market.meter.prev_price <= 0 {
             return Err(NoPrice);
         }
-        if elapsed(now, market.meter.last_tick_at) > MAX_PRICE_AGE {
+        if !is_fresh(now, market.published_at) {
             return Err(StalePrice);
         }
-        if market.meter.measured_seconds < WARMUP_SECONDS {
+        let mut meter = market.meter;
+        if market.second_closed == 0 && meter.last_tick_at < now {
+            meter.close_second(config.rate_window);
+            self.opening_meter = Some(meter);
+        }
+        if meter.measured_seconds < WARMUP_SECONDS {
             return Err(WarmingUp);
         }
         let seed = config.seed_max.min(self.treasury / 10);
@@ -72,7 +82,8 @@ impl Trade {
         self.calm = seed;
         self.collateral = seed;
         self.positions = 0;
-        self.k = math::strike(market.meter.rate, config.strike_mul_ppm);
+        self.quote.rate = meter.opening_rate(now, config.rate_window);
+        self.quote.k = math::strike(self.quote.rate, config.strike_mul_ppm);
         Ok(())
     }
 
@@ -116,8 +127,11 @@ impl Trade {
             market.season_id = self.season_id;
             market.opened_at = now;
             market.bell_requested_at = 0;
-            market.first_bell_at = 0;
-            market.k = self.k;
+            if let Some(meter) = self.opening_meter {
+                market.meter = meter;
+                market.second_closed = 1;
+            }
+            market.k = self.quote.k;
             market.sum_sq = 0;
             market.covered_seconds = 0;
             market.filled = 0;

@@ -50,7 +50,7 @@ proptest! {
         m.meter.measured_seconds = WARMUP_SECONDS;
         m.meter.n = WARMUP_SECONDS;
         let _ = m.record_tick(start,price);
-        let _ = m.record_stale_tick();
+        let _ = m.record_stale_tick(start);
         // Ensure later probes also cover an actual open position.
         if m.buy(&mut p,start,Side::Storm,amount,min_out).is_err() {
             m.treasury = 10*SEED_MIN;
@@ -65,7 +65,7 @@ proptest! {
         let _ = m.sell(&mut p,now,Side::Storm,amount,min_out);
         let _ = m.request_bell(now);
         let _ = m.void_expired(now);
-        let _ = m.ring(m.season_id,seed);
+        let _ = m.ring(m.season_id,seed,now);
         let _ = m.harvest(&mut p);
         let _ = payout_ppm(amount,reserve);
         let _ = payout(amount,balance,min_out);
@@ -101,7 +101,7 @@ proptest! {
         let _ = m.buy(&mut p,now,Side::Storm,amount,0);
         let _ = m.sell(&mut p,now,Side::Storm,amount,0);
         let _ = m.request_bell(now);
-        let _ = m.ring(value,seed);
+        let _ = m.ring(value,seed,now);
         let _ = m.void_expired(now);
         let _ = m.harvest(&mut p);
     }
@@ -129,7 +129,7 @@ fn full_time_span_and_amount_overflows_are_atomic() {
     m.record_tick(i64::MIN, 1).unwrap();
     assert_eq!((m.last_at, m.meter.last_tick_at), (i64::MAX, i64::MAX));
     m.meter.stale_ticks = u64::MAX;
-    assert_eq!(m.record_stale_tick(), Err(MarketError::Overflow));
+    assert_eq!(m.record_stale_tick(i64::MAX), Err(MarketError::Overflow));
     m.meter.samples = u64::MAX;
     let before = m;
     assert_eq!(m.record_tick(i64::MAX, 1), Err(MarketError::Overflow));

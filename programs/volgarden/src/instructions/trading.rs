@@ -67,7 +67,7 @@ pub fn trade(ctx: Context<Trade>, side: u8, input: u64, min_out: u64, buy: bool)
             .sell(player.domain(), now, selected, input, min_out)
     })?;
     if let Some(payout) = quote.harvested {
-        harvested(player.market, owner, &before, payout);
+        harvested(player.market, owner, &before, payout, m.state.last_at);
     }
     if m.state.season_id != season {
         m.bell_attempt = 0;
@@ -85,10 +85,14 @@ pub fn trade(ctx: Context<Trade>, side: u8, input: u64, min_out: u64, buy: bool)
         emit!(SeasonOpened {
             market: player.market,
             season_id: s.season_id,
+            at: s.last_at,
             opened_at: s.opened_at,
+            published_at: s.published_at,
+            measured_seconds: s.meter.measured_seconds,
+            rate_window: s.config.rate_window,
             previous_price: s.meter.prev_price,
             k: s.k,
-            rate: s.meter.rate,
+            rate: quote.rate,
             seed,
             strike_mul_ppm: s.config.strike_mul_ppm,
             fee_ppm: s.config.fee_ppm,
@@ -101,6 +105,7 @@ pub fn trade(ctx: Context<Trade>, side: u8, input: u64, min_out: u64, buy: bool)
     };
     emit!(Traded {
         market: player.market,
+        at: m.state.last_at,
         season_id: m.state.season_id,
         owner,
         side,
@@ -131,13 +136,21 @@ pub fn collect(ctx: Context<Harvest>) -> Result<()> {
 fn harvest_position(m: &mut Market, player: &mut Player) -> Result<()> {
     let before = *player.domain();
     let payout = checked(m.domain().harvest(player.domain()))?;
-    harvested(player.market, player.owner, &before, payout);
+    m.state.last_at = Clock::get()?.unix_timestamp.max(m.state.last_at);
+    harvested(
+        player.market,
+        player.owner,
+        &before,
+        payout,
+        m.state.last_at,
+    );
     Ok(())
 }
 
-fn harvested(market: Pubkey, owner: Pubkey, before: &PlayerState, payout: u64) {
+fn harvested(market: Pubkey, owner: Pubkey, before: &PlayerState, payout: u64, at: i64) {
     emit!(Harvested {
         market,
+        at,
         season_id: before.season_id,
         owner,
         storm: before.storm,

@@ -175,23 +175,81 @@ fn informed(
             continue;
         }
 
-        // Find the last increment worth buying at the forecast value. Finite
-        // differences of public quotes avoid a second implementation of the AMM.
-        let mut lo = MIN_TRADE;
-        let mut hi = cap;
-        while hi - lo > MIN_TRADE {
-            let mid = lo + (hi - lo - MIN_TRADE) / 2;
-            let extra = shares(mid + MIN_TRADE)? - shares(mid)?;
-            if payout(extra, 0, fair)? > MIN_TRADE {
-                lo = mid + MIN_TRADE;
-            } else {
-                hi = mid;
-            }
-        }
-        if payout(shares(lo)?, 0, fair)? > lo {
-            market.buy(player, now, side, lo, 0)?;
+        let profit =
+            |amount| Ok(i128::from(payout(shares(amount)?, 0, fair)?) - i128::from(amount));
+        let order = best_order(cap, profit)?;
+        if profit(order)? > 0 {
+            market.buy(player, now, side, order, 0)?;
         }
         break;
     }
     Ok(())
+}
+
+// Compare total net values on the MIN_TRADE grid. Adjacent marginal
+// quotes can alternate by a base unit due to fee and share rounding.
+// Narrow large searches using separated quotes, then scan the whole tail.
+fn best_order(cap: u64, profit: impl Fn(u64) -> MarketResult<i128>) -> MarketResult<u64> {
+    let last = cap / MIN_TRADE;
+    let (mut lo, mut hi) = (1, last);
+    while hi - lo > 24 {
+        let third = (hi - lo) / 3;
+        let (left, right) = (lo + third, hi - third);
+        if profit(left * MIN_TRADE)? < profit(right * MIN_TRADE)? {
+            lo = left;
+        } else {
+            hi = right;
+        }
+    }
+    let mut best = MIN_TRADE;
+    let mut value = profit(best)?;
+    // Include both the last whole increment and a possible partial increment.
+    for amount in (lo..=hi)
+        .map(|i| i * MIN_TRADE)
+        .chain([last * MIN_TRADE, cap])
+    {
+        let candidate = profit(amount)?;
+        if candidate > value {
+            best = amount;
+            value = candidate;
+        }
+    }
+    Ok(best)
+}
+
+#[test]
+fn search_matches_grid_quotes_on_both_sides_of_the_optimum() {
+    use volgarden_domain::{Config, GRANT, PPM, SEED_MIN};
+    for fee in [0, 10_000, 30_000] {
+        let config = Config::new(600, PPM, fee, SEED_MIN).unwrap();
+        let mut m = MarketState::with_config(100_000 * GRANT, config);
+        for t in -300..=0 {
+            m.record_tick(t, 100).unwrap();
+        }
+        let mut player = PlayerState::new(GRANT);
+        m.buy(&mut player, 0, Side::Storm, MIN_TRADE, 0).unwrap();
+        for side in [Side::Storm, Side::Calm] {
+            for fair in [500_300, 502_400, 507_000, 516_000, 520_000, 540_000] {
+                for cap in [
+                    MIN_TRADE,
+                    65 * MIN_TRADE + 333,
+                    237 * MIN_TRADE,
+                    400 * MIN_TRADE - 7,
+                ] {
+                    let profit = |amount| {
+                        let shares = m.quote_buy(&player, 0, side, amount)?.out;
+                        Ok(i128::from(payout(shares, 0, fair)?) - i128::from(amount))
+                    };
+                    let best = (MIN_TRADE..=cap)
+                        .step_by(MIN_TRADE as usize)
+                        .chain([cap])
+                        .map(|a| profit(a).unwrap())
+                        .max()
+                        .unwrap();
+                    let order = best_order(cap, profit).unwrap();
+                    assert_eq!(profit(order).unwrap(), best, "{side:?} {fair} {fee} {cap}");
+                }
+            }
+        }
+    }
 }

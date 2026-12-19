@@ -44,9 +44,13 @@ export function getSeasonOpenedEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type SeasonOpenedEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   openedAt: bigint;
   previousPrice: bigint;
+  publishedAt: bigint;
+  measuredSeconds: number;
+  rateWindow: number;
   k: bigint;
   rate: bigint;
   seed: bigint;
@@ -56,9 +60,13 @@ export type SeasonOpenedEvent = {
 
 export type SeasonOpenedEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   openedAt: number | bigint;
   previousPrice: number | bigint;
+  publishedAt: number | bigint;
+  measuredSeconds: number;
+  rateWindow: number;
   k: number | bigint;
   rate: number | bigint;
   seed: number | bigint;
@@ -71,9 +79,13 @@ export function getSeasonOpenedEventEncoder(): FixedSizeEncoder<SeasonOpenedEven
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["openedAt", getI64Encoder()],
       ["previousPrice", getI64Encoder()],
+      ["publishedAt", getI64Encoder()],
+      ["measuredSeconds", getU32Encoder()],
+      ["rateWindow", getU32Encoder()],
       ["k", getU64Encoder()],
       ["rate", getU64Encoder()],
       ["seed", getU64Encoder()],
@@ -89,9 +101,13 @@ export function getSeasonOpenedEventDecoder(): FixedSizeDecoder<SeasonOpenedEven
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["openedAt", getI64Decoder()],
       ["previousPrice", getI64Decoder()],
+      ["publishedAt", getI64Decoder()],
+      ["measuredSeconds", getU32Decoder()],
+      ["rateWindow", getU32Decoder()],
       ["k", getU64Decoder()],
       ["rate", getU64Decoder()],
       ["seed", getU64Decoder()],

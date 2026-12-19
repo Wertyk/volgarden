@@ -21,6 +21,8 @@ import {
   getConstantEncoder,
   getHiddenPrefixDecoder,
   getHiddenPrefixEncoder,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU32Decoder,
@@ -48,6 +50,7 @@ export function getSeasonSettledEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type SeasonSettledEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   randomness: ReadonlyUint8Array;
   bell: number;
@@ -55,6 +58,10 @@ export type SeasonSettledEvent = {
   k: bigint;
   stormPpm: bigint;
   void: boolean;
+  /** 0 for a draw, 1 for insufficient coverage, 2 for deadline expiry. */
+  voidReason: number;
+  coveredSeconds: number;
+  samples: bigint;
   pool: bigint;
   escrow: bigint;
   openPositions: number;
@@ -62,6 +69,7 @@ export type SeasonSettledEvent = {
 
 export type SeasonSettledEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   randomness: ReadonlyUint8Array;
   bell: number;
@@ -69,6 +77,10 @@ export type SeasonSettledEventArgs = {
   k: number | bigint;
   stormPpm: number | bigint;
   void: boolean;
+  /** 0 for a draw, 1 for insufficient coverage, 2 for deadline expiry. */
+  voidReason: number;
+  coveredSeconds: number;
+  samples: number | bigint;
   pool: number | bigint;
   escrow: number | bigint;
   openPositions: number;
@@ -79,6 +91,7 @@ export function getSeasonSettledEventEncoder(): FixedSizeEncoder<SeasonSettledEv
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["randomness", fixEncoderSize(getBytesEncoder(), 32)],
       ["bell", getU8Encoder()],
@@ -86,6 +99,9 @@ export function getSeasonSettledEventEncoder(): FixedSizeEncoder<SeasonSettledEv
       ["k", getU64Encoder()],
       ["stormPpm", getU64Encoder()],
       ["void", getBooleanEncoder()],
+      ["voidReason", getU8Encoder()],
+      ["coveredSeconds", getU8Encoder()],
+      ["samples", getU64Encoder()],
       ["pool", getU64Encoder()],
       ["escrow", getU64Encoder()],
       ["openPositions", getU32Encoder()],
@@ -99,6 +115,7 @@ export function getSeasonSettledEventDecoder(): FixedSizeDecoder<SeasonSettledEv
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["randomness", fixDecoderSize(getBytesDecoder(), 32)],
       ["bell", getU8Decoder()],
@@ -106,6 +123,9 @@ export function getSeasonSettledEventDecoder(): FixedSizeDecoder<SeasonSettledEv
       ["k", getU64Decoder()],
       ["stormPpm", getU64Decoder()],
       ["void", getBooleanDecoder()],
+      ["voidReason", getU8Decoder()],
+      ["coveredSeconds", getU8Decoder()],
+      ["samples", getU64Decoder()],
       ["pool", getU64Decoder()],
       ["escrow", getU64Decoder()],
       ["openPositions", getU32Decoder()],

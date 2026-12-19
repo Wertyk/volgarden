@@ -6,10 +6,10 @@ import { commands, runCommand } from "./market-commands";
 
 async function loadAdmin(dir: string) {
   try {
-    const raw: unknown = JSON.parse(await readFile(join(dir, "sponsor.json"), "utf8"));
+    const raw: unknown = JSON.parse(await readFile(join(dir, "keeper.json"), "utf8"));
     return await signerFromBytes(raw);
   } catch {
-    throw Error("Cannot load sponsor.json from KEYS_DIR");
+    throw Error("Cannot load keeper.json from KEYS_DIR");
   }
 }
 async function main() {
@@ -21,7 +21,7 @@ async function main() {
   const admin = await loadAdmin(env.KEYS_DIR);
   const c = await createConfig({
     admin: admin.address,
-    feed: env.FEED ? address(env.FEED) : undefined,
+    feed: address(env.FEED ?? "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"),
     program: env.PROGRAM ? address(env.PROGRAM) : undefined,
     baseRpc: env.BASE_RPC,
     baseWs: env.BASE_WS,

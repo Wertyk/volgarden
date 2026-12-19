@@ -148,6 +148,44 @@ fn replay_from_public_logs() {
     r.send(Er, KEEPER, r.call("harvest", ALICE, &[]));
     r.send(Er, BOB, r.call("exit", BOB, &[]));
     assert_eq!(r.vm.get_account(&r.g.players[BOB]).unwrap().owner, ID);
+    let events = support::replay::events(&r.logs);
+    let count = |kind| events.iter().filter(|(name, _)| *name == kind).count();
+    assert_eq!(count("Ticked"), 2 * (120 - 11));
+    assert_eq!(
+        (
+            count("Traded"),
+            count("BellRequested"),
+            count("SeasonSettled"),
+            count("Harvested")
+        ),
+        (3, 1, 1, 2)
+    );
+    for (name, data) in &events {
+        let event = View(name, data);
+        assert!(event.n("at") > 0);
+        if *name == "SeasonOpened" {
+            assert_eq!(event.n("published_at"), event.n("at"));
+            assert_eq!(event.n("measured_seconds"), 300);
+            assert_eq!(event.n("rate_window"), 600);
+        }
+        if *name == "SeasonSettled" {
+            assert_eq!(event.n("samples"), 218);
+            assert_eq!(event.n("covered_seconds"), 109);
+            assert_eq!(event.n("void_reason"), 0);
+        }
+    }
+    for (name, field, value) in [
+        ("SeasonOpened", "published_at", 0),
+        ("Ticked", "publish_time", 0),
+        ("Ticked", "at", 0),
+        ("Traded", "at", 0),
+        ("SeasonSettled", "samples", 0),
+        ("SeasonSettled", "at", r.clock.unix_timestamp + 720),
+        ("BellRequested", "at", r.clock.unix_timestamp + 720),
+        ("Harvested", "at", 0),
+    ] {
+        support::replay::reject_change(&r.logs, name, field, value);
+    }
     support::replay::verify(&r.logs);
 }
 
@@ -270,7 +308,7 @@ fn crank_authentication_recovery_and_gap_budget() {
     }
     assert_eq!(r.field("state.meter.samples"), samples);
     assert_eq!(r.field("state.meter.stale_ticks"), 4);
-    r.advance(100, 1);
+    r.advance(99, 1);
     r.refuses(Er, ADMIN, r.call("tick_fallback", ADMIN, &[]), 6102);
     r.advance(1, 0);
     r.publish(560, 0, ID);
@@ -414,4 +452,122 @@ fn domain_errors_do_not_drop_a_scheduled_tick() {
         .logs
         .iter()
         .any(|log| log.contains("Tick rejected by domain: 1")));
+}
+
+#[test]
+fn minimum_initial_treasury() {
+    let mut r = Run::empty();
+    let mut init = r.init();
+    init.data[8..16].copy_from_slice(&(100_000 * DEW - 1).to_le_bytes());
+    r.refuses(Base, ADMIN, init.clone(), 6038);
+    assert!(r.vm.get_account(&r.g.market).is_none());
+    init.data[8..16].copy_from_slice(&(100_000 * DEW).to_le_bytes());
+    budget("initialize", r.send(Base, ADMIN, init));
+    assert_eq!(r.tokens(r.g.vault), 100_000 * DEW);
+}
+
+#[test]
+fn opening_rechecks_publication_and_stale_ticks_lock_trading() {
+    let mut r = Run::new();
+    r.warm();
+    r.join(ALICE);
+    r.advance(10, 1);
+    r.publish(50_000, 5, ORACLE);
+    r.trigger(0);
+    r.advance(0, 1);
+    r.refuses(Er, ALICE, r.call("buy", ALICE, &order(0, DEW, 0)), 6011);
+    r.tick(1, 50_000);
+    r.buy(ALICE, 0);
+    r.tick(89, 50_001);
+    r.tick(1, 0);
+    r.advance(0, -1);
+    r.refuses(Er, ALICE, r.call("buy", ALICE, &order(0, DEW, 0)), 6014);
+}
+
+#[test]
+fn replay_full_exit_reentry_coverage_void_and_auto_harvest() {
+    let mut r = Run::new();
+    r.warm();
+    r.join(ALICE);
+    r.join(BOB);
+    // Open before the next tick, with one observed and two missing seconds.
+    r.advance(0, 3);
+    for who in [ALICE, BOB] {
+        r.buy(who, 0);
+        let account = r.vm.ephemeral().get_account(&r.g.players[who]).unwrap();
+        let shares = View("Player", &account.data[8..]).n("state.storm");
+        budget(
+            "full sale",
+            r.send(Er, who, r.call("sell", who, &order(0, shares, 1))),
+        );
+    }
+    r.buy(ALICE, 1);
+    r.tick(1, 50_002);
+    r.advance(0, 119);
+    r.bell();
+    assert_void(&r, 1);
+    r.tick(1, 50_000);
+    r.buy(ALICE, 0);
+    r.cover();
+    r.bell();
+    r.callbacks(1);
+    r.send(Er, KEEPER, r.call("harvest", ALICE, &[]));
+    support::replay::verify(&r.logs);
+}
+
+#[test]
+fn replay_deadline_in_live_and_drawing() {
+    for mode in 0..3 {
+        let mut r = Run::new();
+        r.warm();
+        r.join(ALICE);
+        r.buy(ALICE, 0);
+        r.cover();
+        if mode == 0 {
+            // Force the entire request transaction to roll back after the VRF
+            // invocation. No request or retry clock should be committed.
+            let live = r.market();
+            let tx = [
+                r.call("ring_bell", KEEPER, &[]),
+                r.call("void_season", KEEPER, &[]),
+            ];
+            assert_eq!(
+                r.transact(Er, KEEPER, &tx),
+                Err(Failed(1, InstructionError::Custom(6028)))
+            );
+            assert_eq!(r.market(), live);
+        }
+        if mode == 2 {
+            r.bell();
+        }
+        r.advance(0, 600);
+        match mode {
+            0 => budget(
+                "void live",
+                r.send(Er, KEEPER, r.call("void_season", KEEPER, &[])),
+            ),
+            1 => r.bell(),
+            _ => r.callbacks(1),
+        }
+        assert_void(&r, 1);
+        r.send(Er, KEEPER, r.call("harvest", ALICE, &[]));
+        support::replay::verify(&r.logs);
+    }
+}
+
+#[test]
+fn replay_large_raw_prices() {
+    let mut r = Run::new();
+    r.warm();
+    r.join(ALICE);
+    r.tick(1, i64::MAX / 2);
+    r.buy(ALICE, 0);
+    for i in 0..100 {
+        r.tick(1, i64::MAX - i * 100_000_000_000);
+    }
+    r.advance(0, 20);
+    r.bell();
+    r.callbacks(1);
+    r.send(Er, KEEPER, r.call("harvest", ALICE, &[]));
+    support::replay::verify(&r.logs);
 }

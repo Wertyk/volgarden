@@ -1,5 +1,5 @@
 use super::*;
-use input::{Feed, Segment};
+use input::{Feed, Segment, Tick};
 use players::Scenario;
 use rand::{rngs::SmallRng, RngExt, SeedableRng};
 use std::path::Path;
@@ -16,7 +16,10 @@ fn walk(seconds: usize, double_at: usize) -> Feed {
         .map(|tick| {
             let scale = if tick / 10 < double_at { 1 } else { 2 };
             price += rng.random_range(-15_000..=15_000) * scale;
-            price
+            Tick {
+                price,
+                published: (tick / 10) as i64,
+            }
         })
         .collect();
     Feed {
@@ -30,22 +33,27 @@ fn walk(seconds: usize, double_at: usize) -> Feed {
 
 #[test]
 fn crank_uses_latest_received_price_and_splits_strictly_over_ten_seconds() {
-    let feeds = input::read(Path::new("tests/data")).unwrap();
+    let feeds = input::read(Path::new("tests/data"), 10).unwrap();
     assert_eq!(feeds.len(), 3);
     let a = &feeds[0].segments;
     assert_eq!(a.len(), 2);
     assert_eq!(a[0].prices.len(), 162);
-    assert_eq!(&a[0].prices[..3], &[100, 102, 102]);
-    assert_eq!(a[0].prices[59], 102);
-    assert_eq!(a[0].prices[60], 0);
-    assert_eq!(a[0].prices[61], 0);
+    assert_eq!(
+        a[0].prices[..3].iter().map(|t| t.price).collect::<Vec<_>>(),
+        [100, 102, 102]
+    );
+    assert_eq!(a[0].prices[59].price, 102);
+    assert_eq!(a[0].prices[60].price, 0);
+    assert_eq!(a[0].prices[61].price, 0);
     assert_eq!(a[1].first_tick, 262);
-    assert_eq!(a[1].prices, [107]);
+    assert_eq!(a[1].prices.len(), 1);
+    assert_eq!(a[1].prices[0].price, 107);
     let b = &feeds[1].segments;
-    assert_eq!(b[0].prices[0], 200);
-    assert_eq!(b[0].prices[1], 0);
-    assert_eq!(b[0].prices[61], 210);
-    assert_eq!(b[1].prices, [0]);
+    assert_eq!(b[0].prices[0].price, 200);
+    assert_eq!(b[0].prices[1].price, 0);
+    assert_eq!(b[0].prices[61].price, 210);
+    assert_eq!(b[1].prices.len(), 1);
+    assert_eq!(b[1].prices[0].price, 0);
 }
 
 #[test]
@@ -88,10 +96,17 @@ fn doubling_volatility_mid_season_favors_storm_for_every_bell() {
 #[test]
 fn frozen_is_calm_and_each_segment_needs_a_full_warmup() {
     let mut feed = walk(END, usize::MAX);
-    feed.segments[0].prices.fill(100);
+    for tick in &mut feed.segments[0].prices {
+        tick.price = 100;
+    }
     feed.segments.push(Segment {
         first_tick: 5000,
-        prices: vec![100; 3000],
+        prices: (5000..8000)
+            .map(|t| Tick {
+                price: 100,
+                published: t / 10,
+            })
+            .collect(),
     });
     let data = replay::run(&feed, Config::default(), Scenario::Informed, &options())
         .unwrap()
@@ -105,7 +120,9 @@ fn frozen_is_calm_and_each_segment_needs_a_full_warmup() {
 #[test]
 fn stale_ticks_make_a_void_instead_of_calm() {
     let mut feed = walk(END, usize::MAX);
-    feed.segments[0].prices[(END - 25) * 10..].fill(0);
+    for tick in &mut feed.segments[0].prices[(END - 25) * 10..] {
+        tick.price = 0;
+    }
     let data = replay::run(&feed, Config::default(), Scenario::Noise, &options())
         .unwrap()
         .seasons;
@@ -169,7 +186,9 @@ fn sweep_has_all_84_distinct_configurations_and_keeps_seed() {
 #[test]
 fn informed_windows_limit_exposure_and_margin_can_rule_out_all_trades() {
     let mut feed = walk(END, usize::MAX);
-    feed.segments[0].prices.fill(100);
+    for tick in &mut feed.segments[0].prices {
+        tick.price = 100;
+    }
     let mut opts = Options::parse_from(["sim", ".", "--informed-max-dew", "1"]);
     let profit = |scenario, options: &Options| {
         let run = replay::run(&feed, Config::default(), scenario, options).unwrap();
@@ -186,7 +205,9 @@ fn informed_windows_limit_exposure_and_margin_can_rule_out_all_trades() {
 fn pool_return_uses_actual_seed_and_exhaustion_is_visible() {
     let opts = Options::parse_from(["sim", ".", "--treasury-dew", "1000"]);
     let mut feed = walk(1000, usize::MAX);
-    feed.segments[0].prices.fill(100);
+    for tick in &mut feed.segments[0].prices {
+        tick.price = 100;
+    }
     let run = replay::run(&feed, Config::default(), Scenario::Informed, &opts).unwrap();
     assert_eq!(run.exhausted_segments, 1);
     assert_eq!(run.seasons.len(), 1);
@@ -207,6 +228,7 @@ fn bootstrap_respects_segment_breaks_and_void_is_a_tie() {
         bell_max_ppm: storm_ppm,
         seed: 100,
         pool,
+        pool_by_bell: [pool; replay::BELLS],
         informed: 0,
         changes: 0,
     };
@@ -224,7 +246,7 @@ fn bootstrap_respects_segment_breaks_and_void_is_a_tie() {
     assert_eq!(stats["storm_ci95_pct"], serde_json::json!([0.0, 100.0]));
     assert_eq!(stats["pool_ci95_pct"], serde_json::json!([-20.0, 10.0]));
     assert_eq!(stats["pool_mean_pct"], -5.0);
-    assert_eq!(stats["pool_worst_pct"], -20.0);
+    assert_eq!(stats["pool_worst_sampled_pct"], -20.0);
 }
 
 #[test]
@@ -247,4 +269,71 @@ fn changing_only_fee_preserves_seeded_bells_and_season_boundaries() {
     assert_eq!(results(30_000, &opts), baseline);
     opts.rng_seed += 1;
     assert_ne!(results(10_000, &opts), baseline);
+}
+
+#[test]
+fn report_excludes_unfinished_and_compares_every_bell() {
+    let opts = options();
+    for seconds in [END - 1, END] {
+        let feed = walk(seconds, OPEN + 60);
+        let run = replay::run(&feed, Config::default(), Scenario::Noise, &opts).unwrap();
+        let row = serde_json::to_value(report::Row::new(
+            &feed,
+            Config::default(),
+            Scenario::Noise,
+            &run,
+            &opts,
+        ))
+        .unwrap();
+        assert_eq!(row["unfinished_seasons"], usize::from(seconds < END));
+        if seconds == END {
+            let value = |key: &str| row[key].as_f64().unwrap();
+            assert!(row.get("pool_worst_pct").is_none());
+            assert_eq!(value("pool_worst_sampled_pct"), value("pool_mean_pct"));
+            let min = value("pool_all_bells_min_pct");
+            let max = value("pool_all_bells_max_pct");
+            assert!(
+                min < value("pool_all_bells_mean_pct") && value("pool_all_bells_mean_pct") < max
+            );
+            assert!((min..=max).contains(&value("pool_mean_pct")));
+        }
+    }
+}
+
+#[test]
+fn informed_search_matches_exhaustive_quotes_including_a_partial_last_step() {
+    use players::Players;
+    use volgarden_domain::{MarketState, PlayerState, Side, GRANT, MIN_TRADE, SHARE};
+    let mut opts = options();
+    let mut rng = SmallRng::seed_from_u64(42);
+    for cap in [
+        MIN_TRADE * 2,
+        MIN_TRADE * 3 + 4357,
+        MIN_TRADE * 12,
+        MIN_TRADE * 16 - 1,
+    ] {
+        let mut m = MarketState::new(100_000 * SHARE);
+        for t in -300..=0 {
+            m.record_tick(t, 100).unwrap();
+        }
+        m.buy(&mut PlayerState::new(GRANT), 0, Side::Storm, MIN_TRADE, 0)
+            .unwrap();
+        let mut players = Players::new(GRANT);
+        opts.informed_max_dew = cap;
+        // A flat feed forecasts Calm paying exactly one DEW per share.
+        let best = (MIN_TRADE..=cap)
+            .map(|a| {
+                m.quote_buy(&players.informed, 0, Side::Calm, a)
+                    .unwrap()
+                    .out
+                    - a
+            })
+            .max()
+            .unwrap();
+        players
+            .trade(&mut m, 0, Scenario::Informed, &opts, &mut rng)
+            .unwrap();
+        assert_eq!(players.informed.calm - players.informed.invested, best);
+        assert_eq!(players.informed.invested, cap);
+    }
 }

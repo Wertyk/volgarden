@@ -6,29 +6,40 @@ pub enum BellAction {
     Voided,
 }
 
+#[repr(u8)]
+enum VoidReason {
+    None = 0,
+    Coverage = 1,
+    Deadline = 2,
+}
+
 impl MarketState {
-    /// A retry changes only the retry clock. Any outstanding callback for
-    /// this season can still win until settlement or a successful void.
+    fn expired(&self, now: i64) -> bool {
+        // Compare elapsed time to avoid adding to a signed timestamp near MAX.
+        elapsed(now, self.opened_at) >= SEASON_SECONDS + BELL_TIMEOUT
+    }
+
+    /// A retry changes only the retry clock. All requests share the same deadline.
     pub fn request_bell(&mut self, now: i64) -> MarketResult<BellAction> {
         let now = now.max(self.last_at);
         match self.phase()? {
             Phase::Idle => return Err(NoSeason),
+            _ if self.expired(now) => {
+                self.make_void(now, VoidReason::Deadline)?;
+                return Ok(BellAction::Voided);
+            }
             Phase::Live => {
                 if elapsed(now, self.opened_at) < SEASON_SECONDS {
                     return Err(BellTooEarly);
                 }
                 if self.covered_seconds < MIN_COVERED_SECONDS {
-                    self.make_void(now)?;
+                    self.make_void(now, VoidReason::Coverage)?;
                     return Ok(BellAction::Voided);
                 }
                 self.finish_checkpoints()?;
                 self.phase = Phase::Drawing as u8;
-                self.first_bell_at = now;
             }
             Phase::Drawing => {
-                if elapsed(now, self.first_bell_at) >= BELL_TIMEOUT {
-                    return Err(BellExpired);
-                }
                 if elapsed(now, self.bell_requested_at) < BELL_RETRY {
                     return Err(RetryTooEarly);
                 }
@@ -39,44 +50,52 @@ impl MarketState {
         Ok(BellAction::RequestRandomness)
     }
 
-    pub fn ring(&mut self, season_id: u64, randomness: [u8; 32]) -> MarketResult<SeasonResult> {
-        if self.phase()? != Phase::Drawing {
-            return Err(NotDrawing);
-        }
+    pub fn ring(
+        &mut self,
+        season_id: u64,
+        randomness: [u8; 32],
+        now: i64,
+    ) -> MarketResult<SeasonResult> {
+        let now = now.max(self.last_at);
         if self.season_id != season_id {
             return Err(WrongSeason);
+        }
+        match self.phase()? {
+            Phase::Idle => return Err(NotDrawing),
+            _ if self.expired(now) => return self.make_void(now, VoidReason::Deadline),
+            Phase::Live => return Err(NotDrawing),
+            Phase::Drawing => {}
         }
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&randomness[..8]);
         let bell = TRADE_SECONDS + u64::from_le_bytes(bytes) % (SEASON_SECONDS - TRADE_SECONDS);
         let v = self.checkpoints[bell as usize].sum_sq / (bell + 1);
         let (storm_ppm, _) = payout_ppm(v, self.k)?;
-        self.settle(bell as u8, v, storm_ppm, false)
+        self.settle(now, bell as u8, v, storm_ppm, VoidReason::None)
     }
 
     pub fn void_expired(&mut self, now: i64) -> MarketResult<SeasonResult> {
         let now = now.max(self.last_at);
-        if self.phase()? != Phase::Drawing {
-            return Err(NotDrawing);
+        if self.phase()? == Phase::Idle {
+            return Err(NoSeason);
         }
-        if elapsed(now, self.first_bell_at) < BELL_TIMEOUT {
+        if !self.expired(now) {
             return Err(BellNotExpired);
         }
-        self.make_void(now)
+        self.make_void(now, VoidReason::Deadline)
     }
 
-    fn make_void(&mut self, now: i64) -> MarketResult<SeasonResult> {
-        let result = self.settle(0, 0, PPM / 2, true)?;
-        self.last_at = now;
-        Ok(result)
+    fn make_void(&mut self, now: i64, reason: VoidReason) -> MarketResult<SeasonResult> {
+        self.settle(now, 0, 0, PPM / 2, reason)
     }
 
     fn settle(
         &mut self,
+        now: i64,
         bell: u8,
         v: u64,
         storm_ppm: u64,
-        void: bool,
+        reason: VoidReason,
     ) -> MarketResult<SeasonResult> {
         let index = slot(self.season_id);
         if self.results[index].open_positions != 0 || self.results[index].escrow != 0 {
@@ -97,8 +116,9 @@ impl MarketState {
             k: self.k,
             open_positions: self.open_positions,
             bell,
-            void: u8::from(void),
-            padding: [0; 2],
+            void: u8::from(!matches!(reason, VoidReason::None)),
+            void_reason: reason as u8,
+            padding: 0,
         };
         self.finish_checkpoints()?;
         self.treasury = treasury;
@@ -108,6 +128,7 @@ impl MarketState {
         self.collateral = 0;
         self.open_positions = 0;
         self.phase = Phase::Idle as u8;
+        self.last_at = now;
         Ok(result)
     }
 

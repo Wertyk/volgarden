@@ -17,6 +17,7 @@ import {
   type PlayerLocation,
   type PlayerStore,
   RunBots,
+  RunGarden,
   RunKeeper,
 } from "./index";
 
@@ -192,17 +193,17 @@ it("waits for a pending exit and never retries an unresolved payment", async () 
   expect(f.actions.exit).not.toHaveBeenCalled();
 });
 
-it("rings once, waits 15 seconds, voids relative to the first bell and repairs a silent crank", async () => {
+it("rings once, waits 15 seconds, voids relative to opening and repairs a silent crank", async () => {
   const f = fake();
   const k = new RunKeeper(f);
-  const s = { market, slot: 1100n };
+  const s = { market, slot: 1099n };
   expect(await k.step(s)).toBe("idle");
   f.advance(120000);
   await Promise.all([k.step(s), k.step(s)]);
   expect(f.actions.ringBell).toHaveBeenCalledOnce();
   const drawing = {
     ...s,
-    market: { ...market, phase: "drawing" as const, firstBellAt: 220n, bellRequestedAt: 220n },
+    market: { ...market, phase: "drawing" as const, bellRequestedAt: 220n },
   };
   f.advance(14999);
   expect(await k.step(drawing)).toBe("idle");
@@ -212,8 +213,18 @@ it("rings once, waits 15 seconds, voids relative to the first bell and repairs a
   expect(await k.step({ ...drawing, market: { ...drawing.market, bellRequestedAt: 819n } })).toBe(
     "void",
   );
-  expect(await k.step({ ...s, market: { ...market, phase: "idle" }, slot: 1101n })).toBe("repair");
+  expect(await k.step({ ...s, market: { ...market, phase: "idle" }, slot: 1100n })).toBe("repair");
   expect(f.actions.repairCrank).toHaveBeenCalledOnce();
+});
+it("voids a live season without any successful request at the same deadline", async () => {
+  const f = fake();
+  const k = new RunKeeper(f);
+  f.advance(719000);
+  expect(await k.step({ market, slot: 1000n })).toBe("ring");
+  expect(await k.step({ market: { ...market, lastAt: 820n }, slot: 1000n })).toBe("void");
+  f.advance(1000);
+  expect(await k.step({ market, slot: 1000n })).toBe("void");
+  expect(f.actions.ringBell).toHaveBeenCalledOnce();
 });
 it("harvests prior seasons only, backs off after a failure", async () => {
   const f = fake();
@@ -254,7 +265,11 @@ it("strategies use the market, available inventory and forecast", () => {
 });
 it("bots require visitors, an idle delay and cooldown, and share a season cap", async () => {
   const f = fake();
-  const idle = { ...market, phase: "idle" as const, meter: { ...market.meter, lastTickAt: 114n } };
+  const idle = {
+    ...market,
+    phase: "idle" as const,
+    meter: { ...market.meter, lastTickAt: 114n, publishedAt: 114n },
+  };
   const bots = new RunBots(
     { ...f, random },
     [
@@ -366,4 +381,74 @@ it("cancels a bot opening if the last visitor leaves during the fresh quote", as
   f.advance(4000);
   await bots.step(idle, 1);
   expect(f.actions.buy).not.toHaveBeenCalled();
+});
+
+it("derives replacements from chain balances, keeps unharvested bots and joins only missing owners", async () => {
+  const f = fake();
+  const joined = new Set<string>();
+  const join = vi.fn(async (owner: string) => {
+    joined.add(owner);
+  });
+  f.store.locate = async (owner) => {
+    if (owner === "Breeze-0") return { where: "rollup", player: { ...player, owner, balance: 0n } };
+    if (owner === "Momentum-0")
+      return { where: "rollup", player: { ...player, owner, storm: 1n, balance: 0n } };
+    if (joined.has(owner)) return { where: "rollup", player: { ...player, owner } };
+    return { where: "missing" };
+  };
+  const start = () =>
+    RunGarden.create({
+      ...f,
+      random,
+      derive: async (name, index) => `${name}-${index}`,
+      join,
+      changed: () => {},
+    });
+  for (let i = 0; i < 2; i++) {
+    const garden = await start();
+    const snapshot = { market, slot: 1000n };
+    await garden.step(snapshot);
+    expect(join).toHaveBeenCalledTimes(i * 3);
+    garden.visitors(1);
+    await garden.step(snapshot);
+    expect(garden.labels()).toEqual(
+      expect.arrayContaining([
+        { name: "Breeze", owner: "Breeze-0" },
+        { name: "Breeze", owner: "Breeze-1" },
+        { name: "Momentum", owner: "Momentum-0" },
+      ]),
+    );
+    expect(join).toHaveBeenCalledTimes(3);
+  }
+});
+it("trades smaller, cancels on disconnect and prioritizes overdue harvest on wake", async () => {
+  const f = fake();
+  const me = { ...player, owner: "Breeze-0", balance: SHARE / 2n };
+  f.store.locate = async (owner) => ({ where: "rollup", player: { ...me, owner } });
+  f.store.leaderboard = async () => [me];
+  f.store.openPositions = async () => [{ ...me, seasonId: 1n, storm: 1n }];
+  f.store.tradeState = async () => ({ market, player: me });
+  const garden = await RunGarden.create({
+    ...f,
+    random: { next: () => 0 },
+    derive: async (name, index) => `${name}-${index}`,
+    join: vi.fn(),
+    changed: () => {},
+  });
+  garden.visitors(1);
+  await garden.step({ market: { ...market, phase: "idle", results: [result] }, slot: 1000n });
+  expect(f.actions.harvest).toHaveBeenCalledOnce();
+  expect(f.actions.buy).not.toHaveBeenCalled();
+  const snapshot = { market, slot: 1000n };
+  await garden.step(snapshot);
+  await garden.step(snapshot);
+  expect(f.actions.buy).toHaveBeenCalledWith(me.owner, "storm", me.balance, expect.any(BigInt));
+  f.advance(3000);
+  f.store.tradeState = async () => {
+    garden.visitors(0);
+    return { market: { ...market, lastAt: 103n }, player: me };
+  };
+  await garden.step(snapshot);
+  await garden.step(snapshot);
+  expect(f.actions.buy).toHaveBeenCalledOnce();
 });

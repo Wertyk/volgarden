@@ -73,6 +73,7 @@ it("derives distinct cranks and decodes market-scoped tick logs", async () => {
   const tick = {
     market,
     seasonId: 1n,
+    at: 1000n,
     sample: 10n,
     second: 2,
     price: 123n,

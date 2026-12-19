@@ -1902,7 +1902,8 @@
       "pool": "5000294600",
       "storm_ppm": "500000",
       "v": "0",
-      "void": true
+      "void": true,
+      "void_reason": "1"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2000,7 +2001,8 @@
       "pool": "5000294600",
       "storm_ppm": "500000",
       "v": "0",
-      "void": true
+      "void": true,
+      "void_reason": "1"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2098,7 +2100,8 @@
       "pool": "5000294600",
       "storm_ppm": "500000",
       "v": "0",
-      "void": true
+      "void": true,
+      "void_reason": "2"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2196,7 +2199,8 @@
       "pool": "4994044509",
       "storm_ppm": "442425",
       "v": "109972365",
-      "void": false
+      "void": false,
+      "void_reason": "0"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2294,7 +2298,8 @@
       "pool": "4990660504",
       "storm_ppm": "411252",
       "v": "103182084",
-      "void": false
+      "void": false,
+      "void_reason": "0"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2392,7 +2397,8 @@
       "pool": "4996785864",
       "storm_ppm": "467678",
       "v": "115718225",
-      "void": false
+      "void": false,
+      "void_reason": "0"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2490,7 +2496,8 @@
       "pool": "4997267960",
       "storm_ppm": "472119",
       "v": "116754349",
-      "void": false
+      "void": false,
+      "void_reason": "0"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2588,7 +2595,8 @@
       "pool": "4997207820",
       "storm_ppm": "471565",
       "v": "116624765",
-      "void": false
+      "void": false,
+      "void_reason": "0"
     },
     "input": {
       "calm_reserve": "4946016783",
@@ -2683,13 +2691,16 @@
       "error": "WarmingUp",
       "measured_seconds": "2",
       "n": "3",
+      "published_at": "3",
       "rate": "50000000000000",
+      "second_closed": false,
       "second_sum": "50000000000000"
     },
     "input": {
       "buy_at": "3",
       "flat_seconds": "0",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "600",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2714,13 +2725,16 @@
       "error": "WarmingUp",
       "measured_seconds": "1",
       "n": "600",
+      "published_at": "3600",
       "rate": "9983360960",
+      "second_closed": false,
       "second_sum": "10000000000"
     },
     "input": {
       "buy_at": "3600",
       "flat_seconds": "0",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "600",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2737,13 +2751,16 @@
       "error": "WarmingUp",
       "measured_seconds": "299",
       "n": "1",
+      "published_at": "0",
       "rate": "0",
+      "second_closed": false,
       "second_sum": "100000000000000"
     },
     "input": {
       "buy_at": "0",
       "flat_seconds": "299",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "1",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2761,13 +2778,17 @@
       "measured_seconds": "300",
       "n": "1",
       "opened_at": "1",
+      "opening_rate": "100000000000000",
+      "published_at": "1",
       "rate": "100000000000000",
+      "second_closed": false,
       "second_sum": "0"
     },
     "input": {
       "buy_at": "1",
       "flat_seconds": "299",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "1",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2789,13 +2810,17 @@
       "measured_seconds": "300",
       "n": "300",
       "opened_at": "1",
+      "opening_rate": "333333333333",
+      "published_at": "1",
       "rate": "333333333333",
+      "second_closed": false,
       "second_sum": "0"
     },
     "input": {
       "buy_at": "-3599",
       "flat_seconds": "299",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "600",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2817,13 +2842,17 @@
       "measured_seconds": "301",
       "n": "302",
       "opened_at": "2",
+      "opening_rate": "165562913907",
+      "published_at": "2",
       "rate": "165562913907",
+      "second_closed": false,
       "second_sum": "50000000000000"
     },
     "input": {
       "buy_at": "2",
       "flat_seconds": "300",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "600",
       "strike_mul_ppm": "1000000",
       "ticks": [
@@ -2841,19 +2870,195 @@
       "measured_seconds": "301",
       "n": "1800",
       "opened_at": "3600",
+      "opening_rate": "8585345856",
+      "published_at": "3600",
       "rate": "8585345856",
+      "second_closed": false,
       "second_sum": "10000000000"
     },
     "input": {
       "buy_at": "3600",
       "flat_seconds": "300",
       "initial_price": "10000",
+      "publication_offset": "0",
       "rate_window": "1800",
       "strike_mul_ppm": "1000000",
       "ticks": [
         [
           "3600",
           "10060"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "333333333333",
+      "measured_seconds": "300",
+      "n": "300",
+      "opened_at": "1",
+      "opening_rate": "333333333333",
+      "published_at": "0",
+      "rate": "333333333333",
+      "second_closed": true,
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "1",
+      "flat_seconds": "299",
+      "initial_price": "10000",
+      "publication_offset": "0",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "333333333333",
+      "measured_seconds": "300",
+      "n": "300",
+      "opened_at": "1",
+      "opening_rate": "333333333333",
+      "published_at": "1",
+      "rate": "333333333333",
+      "second_closed": false,
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "1",
+      "flat_seconds": "299",
+      "initial_price": "10000",
+      "publication_offset": "0",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "0",
+          "10100"
+        ],
+        [
+          "1",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "error": "StalePrice",
+      "measured_seconds": "301",
+      "n": "302",
+      "published_at": "-3",
+      "rate": "165562913907",
+      "second_closed": false,
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "3",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "-5",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "323624595470",
+      "measured_seconds": "302",
+      "n": "303",
+      "opened_at": "9",
+      "opening_rate": "323624595470",
+      "published_at": "4",
+      "rate": "330033003300",
+      "second_closed": true,
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "9",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "2",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "k": "323624595470",
+      "measured_seconds": "302",
+      "n": "309",
+      "opened_at": "9",
+      "opening_rate": "323624595470",
+      "published_at": "11",
+      "rate": "323624595470",
+      "second_closed": false,
+      "second_sum": "0"
+    },
+    "input": {
+      "buy_at": "9",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "2",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
+        ],
+        [
+          "9",
+          "10100"
+        ]
+      ]
+    },
+    "kind": "opening"
+  },
+  {
+    "expected": {
+      "error": "StalePrice",
+      "measured_seconds": "301",
+      "n": "302",
+      "published_at": "4",
+      "rate": "165562913907",
+      "second_closed": false,
+      "second_sum": "50000000000000"
+    },
+    "input": {
+      "buy_at": "10",
+      "flat_seconds": "300",
+      "initial_price": "10000",
+      "publication_offset": "2",
+      "rate_window": "600",
+      "strike_mul_ppm": "1000000",
+      "ticks": [
+        [
+          "2",
+          "10100"
         ]
       ]
     },

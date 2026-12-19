@@ -38,7 +38,7 @@ fn simulate(feeds: &[input::Feed], opts: &Options) -> Result<Vec<report::Row>> {
 
 fn main() -> Result<()> {
     let opts = Options::parse();
-    let rows = simulate(&input::read(&opts.directory)?, &opts)?;
+    let rows = simulate(&input::read(&opts.directory, opts.max_gap_seconds)?, &opts)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
     if let Some(path) = &opts.json {
         if path.as_os_str() == "-" {

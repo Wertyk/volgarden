@@ -193,6 +193,7 @@ it("imports a seed and CLI array and redacts malformed or inconsistent secret by
 });
 
 const trade = {
+  at: 100n,
   market: config.market,
   owner: WIF,
   seasonId: 1n,
@@ -420,4 +421,48 @@ it("refreshes the hash for repeated identical clicks and cleans up the refresh t
   } finally {
     stop();
   }
+});
+
+it("checks bot attendance again immediately before broadcast", async () => {
+  const owner = await generateKeyPairSigner();
+  const { transport, calls } = mockSender({ confirmationStatus: "confirmed", err: null });
+  const actions = new SolanaGameActions(
+    config,
+    { base: transport, rollup: transport },
+    {
+      owners: [owner],
+      beforeTrade: async () => {
+        throw Error("No visitors");
+      },
+    },
+  );
+  await expect(actions.buy(owner.address, "storm", 1000000n, 0n)).rejects.toThrow("No visitors");
+  expect(calls).not.toContain("sendTransaction");
+});
+
+it("rechecks the 100-slot crank repair boundary before sending the admin transaction", async () => {
+  const { getMarketDecoder, getMarketEncoder } = await import("./generated");
+  const m = getMarketDecoder().decode(getBase64Encoder().encode(marketData.data[0]));
+  const admin = await generateKeyPairSigner();
+  const c = await createConfig({ admin: admin.address });
+  const data = account(
+    base64.decode(
+      getMarketEncoder().encode({
+        ...m,
+        admin: c.admin,
+        mint: c.mint,
+        crank: c.market,
+        lastTickSlot: 10n,
+      }),
+    ),
+  );
+  let slot = 109;
+  const rollup = rpc(() => context(data, slot));
+  const actions = new SolanaGameActions(c, { base: rollup, rollup }, { admin });
+  const send = vi.spyOn(actions.senders.rollup, "send").mockRejectedValue(Error("submitted"));
+  await actions.repairCrank();
+  expect(send).not.toHaveBeenCalled();
+  slot = 110;
+  await expect(actions.repairCrank()).rejects.toThrow("submitted");
+  expect(send.mock.calls[0][1]).toHaveLength(3);
 });

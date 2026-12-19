@@ -1,4 +1,4 @@
-import { phaseAt, positionValue, sqrt, strike } from "./season";
+import { isFresh, openingMeter, openingRate, phaseAt, positionValue, sqrt, strike } from "./season";
 import {
   hasPosition,
   MAX_U64,
@@ -145,8 +145,9 @@ export function quoteBuy(
   }
   if (m.phase === "idle") {
     if (m.meter.samples === 0n || m.meter.prevPrice <= 0n) return fail("NoPrice");
-    if (now - m.meter.lastTickAt > 5n) return fail("StalePrice");
-    if (m.meter.measuredSeconds < WARMUP_SECONDS) return fail("WarmingUp");
+    if (!isFresh(now, m.meter.publishedAt)) return fail("StalePrice");
+    const meter = openingMeter(m, now);
+    if (meter.measuredSeconds < WARMUP_SECONDS) return fail("WarmingUp");
     const seed = min(m.config.seedMax, treasury / 10n);
     if (seed < seedMin) return fail("SeedTooSmall");
     seasonId++;
@@ -164,7 +165,7 @@ export function quoteBuy(
     collateral = stormReserve = calmReserve = seed;
     openedAt = now;
     openPositions = 0;
-    k = strike(m.meter.rate, m.config.strikeMulPpm);
+    k = strike(openingRate(m, now), m.config.strikeMulPpm);
   }
   if (balance < amount) return fail("InsufficientBalance");
   if (!valid(stormReserve, calmReserve, collateral)) return fail("InvalidReserves");

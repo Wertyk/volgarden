@@ -17,6 +17,8 @@ import {
   getConstantEncoder,
   getHiddenPrefixDecoder,
   getHiddenPrefixEncoder,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU64Decoder,
@@ -41,6 +43,7 @@ export function getHarvestedEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type HarvestedEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   owner: Address;
   storm: bigint;
@@ -50,6 +53,7 @@ export type HarvestedEvent = {
 
 export type HarvestedEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   owner: Address | HasAddress;
   storm: number | bigint;
@@ -62,6 +66,7 @@ export function getHarvestedEventEncoder(): FixedSizeEncoder<HarvestedEventArgs>
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["owner", getAddressEncoder()],
       ["storm", getU64Encoder()],
@@ -77,6 +82,7 @@ export function getHarvestedEventDecoder(): FixedSizeDecoder<HarvestedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["owner", getAddressDecoder()],
       ["storm", getU64Decoder()],

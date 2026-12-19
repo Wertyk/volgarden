@@ -50,7 +50,8 @@ mirror! { SeasonResult {
     open_positions: u32,
     bell: u8,
     void: u8,
-    padding: [u8; 2],
+    void_reason: u8,
+    padding: u8,
 } }
 
 mirror! { MarketState {
@@ -58,7 +59,7 @@ mirror! { MarketState {
     season_id: u64,
     opened_at: i64,
     bell_requested_at: i64,
-    first_bell_at: i64,
+    published_at: i64,
     last_at: i64,
     k: u64,
     storm_reserve: u64,
@@ -71,7 +72,7 @@ mirror! { MarketState {
     phase: u8,
     covered_seconds: u8,
     filled: u8,
-    padding: u8,
+    second_closed: u8,
     checkpoints: [Checkpoint; 120],
     results: [SeasonResult; 32],
 } }

@@ -2,7 +2,7 @@ use crate::{
     input::Feed,
     options::Options,
     players::Scenario,
-    replay::{Outcome, Run},
+    replay::{Outcome, Run, BELLS},
 };
 use rand::{rngs::SmallRng, RngExt, SeedableRng};
 use serde::Serialize;
@@ -20,7 +20,9 @@ pub struct Row {
     rng_seed: u64,
     block: usize,
     resamples: usize,
+    max_gap_seconds: u32,
     segments: usize,
+    unfinished_seasons: usize,
     exhausted_segments: usize,
     seasons: usize,
     #[serde(flatten)]
@@ -39,7 +41,9 @@ impl Row {
             rng_seed: opts.rng_seed,
             block: opts.block.get(),
             resamples: opts.resamples.get(),
+            max_gap_seconds: opts.max_gap_seconds,
             segments: feed.segments.len(),
+            unfinished_seasons: run.unfinished_seasons,
             exhausted_segments: run.exhausted_segments,
             seasons: run.seasons.len(),
             stats: summarize(&run.seasons, opts),
@@ -55,7 +59,11 @@ pub struct Stats {
     void_pct: f64,
     pub pool_mean_pct: f64,
     pool_ci95_pct: Option<[f64; 2]>,
-    pool_worst_pct: f64,
+    pool_worst_sampled_pct: f64,
+    pool_all_bells_min_pct: f64,
+    pool_all_bells_mean_pct: f64,
+    pool_all_bells_max_pct: f64,
+    pool_by_season_pct: Vec<[f64; 3]>,
     pub informed_mean_dew: f64,
     pub informed_mean_pct: f64,
     changes_mean: f64,
@@ -76,6 +84,18 @@ pub fn summarize(data: &[Outcome], opts: &Options) -> Option<Stats> {
     payouts.sort_unstable();
     let spread = |s: &Outcome| s.bell_max_ppm - s.bell_min_ppm;
     let (storm_ci95_pct, pool_ci95_pct) = intervals(data, opts).unzip();
+    let pool_by_season_pct: Vec<_> = data
+        .iter()
+        .map(|s| {
+            let pct = |net: i128| 100.0 * net as f64 / s.seed as f64;
+            let bells = s.pool_by_bell;
+            [
+                pct(*bells.iter().min().unwrap()),
+                pct(bells.iter().sum()) / BELLS as f64,
+                pct(*bells.iter().max().unwrap()),
+            ]
+        })
+        .collect();
     Some(Stats {
         storm_pct: 100.0 * data.iter().filter(|s| s.storm_ppm > PPM / 2).count() as f64 / n,
         storm_ci95_pct,
@@ -83,7 +103,17 @@ pub fn summarize(data: &[Outcome], opts: &Options) -> Option<Stats> {
         void_pct: 100.0 * data.iter().filter(|s| s.void).count() as f64 / n,
         pool_mean_pct: data.iter().map(pool_pct).sum::<f64>() / n,
         pool_ci95_pct,
-        pool_worst_pct: data.iter().map(pool_pct).fold(f64::INFINITY, f64::min),
+        pool_worst_sampled_pct: data.iter().map(pool_pct).fold(f64::INFINITY, f64::min),
+        pool_all_bells_min_pct: pool_by_season_pct
+            .iter()
+            .map(|x| x[0])
+            .fold(f64::INFINITY, f64::min),
+        pool_all_bells_mean_pct: pool_by_season_pct.iter().map(|x| x[1]).sum::<f64>() / n,
+        pool_all_bells_max_pct: pool_by_season_pct
+            .iter()
+            .map(|x| x[2])
+            .fold(f64::NEG_INFINITY, f64::max),
+        pool_by_season_pct,
         informed_mean_dew: data.iter().map(|s| s.informed).sum::<i128>() as f64 / SHARE as f64 / n,
         informed_mean_pct: data
             .iter()
@@ -138,34 +168,37 @@ fn estimate(value: f64, ci: Option<[f64; 2]>) -> String {
 }
 
 pub fn markdown(out: &mut impl Write, rows: &[Row]) -> io::Result<()> {
-    writeln!(out, "| Feed | Window s | Strike ppm | Fee ppm | Seed cap DEW | Scenario | Segments / exhausted | Seasons | Storm % [95% CI] | P10 / 25 / 50 / 75 / 90 ppm | VOID % | Pool % [95% CI] | Worst % | Informed DEW | Informed % | Changes | Bell range mean / max ppm |")?;
+    writeln!(out, "| Feed | Window s | Strike ppm | Fee ppm | Seed cap DEW | Scenario | Max gap s | Segments / exhausted | Seasons / unfinished | Storm % [95% CI] | P10 / 25 / 50 / 75 / 90 ppm | VOID % | Pool % [95% CI] | Worst sampled return % | All bells min / mean / max % | Informed DEW | Informed % | Changes | Bell range mean / max ppm |")?;
     writeln!(
         out,
-        "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+        "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     )?;
     for r in rows {
         let feed = r.feed.replace('|', "\\|").replace(['\n', '\r'], " ");
         write!(
             out,
-            "| {feed} | {} | {} | {} | {} | {} | {} / {} | {} |",
+            "| {feed} | {} | {} | {} | {} | {} | {} | {} / {} | {} / {} |",
             r.rate_window,
             r.strike_mul_ppm,
             r.fee_ppm,
             r.seed_max_dew,
             r.scenario,
+            r.max_gap_seconds,
             r.segments,
             r.exhausted_segments,
-            r.seasons
+            r.seasons,
+            r.unfinished_seasons
         )?;
         if let Some(s) = &r.stats {
             let [a, b, c, d, e] = s.payout_ppm;
-            writeln!(out, " {} | {a} / {b} / {c} / {d} / {e} | {:.2} | {} | {:.3} | {:.6} | {:.3} | {:.1} | {:.1} / {} |",
+            writeln!(out, " {} | {a} / {b} / {c} / {d} / {e} | {:.2} | {} | {:.3} | {:.3} / {:.3} / {:.3} | {:.6} | {:.3} | {:.1} | {:.1} / {} |",
                 estimate(s.storm_pct, s.storm_ci95_pct), s.void_pct,
-                estimate(s.pool_mean_pct, s.pool_ci95_pct), s.pool_worst_pct,
+                estimate(s.pool_mean_pct, s.pool_ci95_pct), s.pool_worst_sampled_pct,
+                s.pool_all_bells_min_pct, s.pool_all_bells_mean_pct, s.pool_all_bells_max_pct,
                 s.informed_mean_dew, s.informed_mean_pct, s.changes_mean,
                 s.bell_spread_mean_ppm, s.bell_spread_max_ppm)?;
         } else {
-            writeln!(out, " — | — | — | — | — | — | — | — | — |")?;
+            writeln!(out, " — | — | — | — | — | — | — | — | — | — |")?;
         }
     }
     Ok(())

@@ -8,4 +8,5 @@ export * from "./generated";
 export * from "./journal";
 export * from "./runtime";
 export * from "./sender";
+export * from "./sponsored";
 export * from "./transactions";

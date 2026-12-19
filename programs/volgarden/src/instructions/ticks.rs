@@ -8,11 +8,10 @@ use hydra_api::{
     instruction::{ephemeral as hydra, SchedMeta, ScheduledIx},
     state::{crank_account_size, region_len_for},
 };
-use volgarden_domain::{Phase, MAX_PRICE_AGE, SEASON_SECONDS};
+use volgarden_domain::{is_fresh, Phase, SEASON_SECONDS};
 
 const ORACLE: Pubkey = pubkey!("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
 const INTERVAL: u64 = 10;
-const MAX_CLOCK_SKEW: u64 = 2;
 const TICK_ACCOUNTS: usize = 3;
 
 pub(super) fn crank_funding() -> Result<u64> {
@@ -156,7 +155,7 @@ pub fn fallback(ctx: Context<TickFallback>) -> Result<()> {
     require!(m.delegated == 1, GardenError::NotDelegated);
     let clock = Clock::get()?;
     require!(
-        clock.slot.saturating_sub(m.last_tick_slot) > 100,
+        clock.slot.saturating_sub(m.last_tick_slot) >= 100,
         GardenError::CrankActive
     );
     observe(a.market.key(), &mut m, &a.feed, &clock);
@@ -167,12 +166,7 @@ pub fn fallback(ctx: Context<TickFallback>) -> Result<()> {
 fn fresh_price(now: i64, data: &[u8]) -> Option<(i64, i64)> {
     let price = i64::from_le_bytes(data.get(73..81)?.try_into().ok()?);
     let published = i64::from_le_bytes(data.get(93..101)?.try_into().ok()?);
-    let limit = if published > now {
-        MAX_CLOCK_SKEW
-    } else {
-        MAX_PRICE_AGE
-    };
-    (price > 0 && now.abs_diff(published) <= limit).then_some((price, published))
+    (price > 0 && is_fresh(now, published)).then_some((price, published))
 }
 
 fn observe(market: Pubkey, m: &mut Market, feed: &AccountInfo, clock: &Clock) {
@@ -186,12 +180,12 @@ fn observe(market: Pubkey, m: &mut Market, feed: &AccountInfo, clock: &Clock) {
         None
     };
     let Some((price, publish_time)) = sample else {
-        if m.domain().record_stale_tick().is_err() {
+        if m.domain().record_stale_tick(now).is_err() {
             msg!("Stale tick counter overflow");
         }
         return;
     };
-    if let Err(error) = m.domain().record_tick(now, price) {
+    if let Err(error) = m.domain().record_price(now, price, publish_time) {
         msg!("Tick rejected by domain: {}", error as u32);
         return;
     }
@@ -201,6 +195,7 @@ fn observe(market: Pubkey, m: &mut Market, feed: &AccountInfo, clock: &Clock) {
         m.season_samples += 1;
         emit!(Ticked {
             market,
+            at: now,
             season_id: m.state.season_id,
             sample: m.season_samples,
             second: second as u8,

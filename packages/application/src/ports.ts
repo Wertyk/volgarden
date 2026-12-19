@@ -54,7 +54,10 @@ export interface Random {
   next(): number;
 }
 export interface Log {
-  warn(message: string): void;
+  warn(
+    message: string,
+    context?: { action: "join" | "trade"; seasonId: bigint; error: unknown },
+  ): void;
 }
 export interface Game {
   actions: GameActions;

@@ -1,4 +1,4 @@
-import { BELL_RETRY, BELL_TIMEOUT, max, SEASON_SECONDS } from "@volgarden/domain";
+import { BELL_RETRY, max, SEASON_SECONDS, settlementDeadline } from "@volgarden/domain";
 import { type Game, type Log, type Snapshot, seconds } from "./ports";
 
 export class RunKeeper {
@@ -27,21 +27,19 @@ export class RunKeeper {
   private async act({ market: m, slot }: Snapshot) {
     const { actions, store, clock } = this.game;
     const now = max(seconds(clock), m.lastAt);
+    if (m.phase !== "idle" && now >= settlementDeadline(m)) {
+      await actions.voidSeason();
+      return "void";
+    }
     if (m.phase === "live" && now - m.openedAt >= SEASON_SECONDS) {
       await actions.ringBell();
       return "ring";
     }
-    if (m.phase === "drawing") {
-      if (now - m.firstBellAt >= BELL_TIMEOUT) {
-        await actions.voidSeason();
-        return "void";
-      }
-      if (now - m.bellRequestedAt >= BELL_RETRY) {
-        await actions.ringBell();
-        return "retry";
-      }
+    if (m.phase === "drawing" && now - m.bellRequestedAt >= BELL_RETRY) {
+      await actions.ringBell();
+      return "retry";
     }
-    if (slot - m.lastTickSlot > 100n) {
+    if (!m.crank || slot - m.lastTickSlot >= 100n) {
       await actions.repairCrank();
       return "repair";
     }

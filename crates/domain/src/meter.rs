@@ -1,7 +1,27 @@
 use crate::{MarketError::*, *};
 
 impl Meter {
-    fn sample(&mut self, now: i64, price: i64, window: u32) -> MarketResult<u64> {
+    pub(crate) fn close_second(&mut self, window: u32) {
+        self.smooth(self.second_sum, window);
+        self.measured_seconds = self.measured_seconds.saturating_add(1);
+        self.second_sum = 0;
+    }
+
+    fn impute_gap(&mut self, gap: u64, per_second: u64, window: u32) {
+        for _ in 0..gap.saturating_sub(1).min(u64::from(window)) {
+            self.smooth(per_second, window);
+        }
+    }
+
+    /// The observed second has already been closed. Preview missing seconds
+    /// at the last known price. Only a real tick can determine their return,
+    /// so leave the stored meter ready to impute the full gap exactly once.
+    pub(crate) fn opening_rate(mut self, now: i64, window: u32) -> u64 {
+        self.impute_gap(elapsed(now, self.last_tick_at), 0, window);
+        self.rate
+    }
+
+    fn sample(&mut self, now: i64, price: i64, window: u32, closed: bool) -> MarketResult<u64> {
         let mut square = 0;
         if self.samples != 0 {
             if self.prev_price <= 0 {
@@ -20,12 +40,11 @@ impl Meter {
             } else {
                 // Close the observed second first. Imputed seconds affect
                 // the background mean but cannot complete warm-up.
-                self.smooth(self.second_sum, window);
-                self.measured_seconds = self.measured_seconds.saturating_add(1);
-                let per_second = square / gap;
-                for _ in 0..(gap - 1).min(u64::from(window)) {
-                    self.smooth(per_second, window);
+                if !closed {
+                    self.close_second(window);
                 }
+                let per_second = square / gap;
+                self.impute_gap(gap, per_second, window);
                 self.second_sum = per_second;
             }
         }
@@ -50,18 +69,29 @@ impl Meter {
 }
 
 impl MarketState {
-    pub fn record_stale_tick(&mut self) -> MarketResult<()> {
+    pub fn record_stale_tick(&mut self, now: i64) -> MarketResult<()> {
         self.meter.stale_ticks = add(self.meter.stale_ticks, 1)?;
+        self.last_at = now.max(self.last_at);
         Ok(())
     }
 
+    /// For synthetic ticks published at the observation time.
     pub fn record_tick(&mut self, now: i64, price: i64) -> MarketResult<()> {
-        if price <= 0 {
-            return self.record_stale_tick();
-        }
+        self.record_price(now, price, now.max(self.last_at))
+    }
+
+    pub fn record_price(&mut self, now: i64, price: i64, published_at: i64) -> MarketResult<()> {
         let now = now.max(self.last_at);
+        if price <= 0 || !is_fresh(now, published_at) {
+            return self.record_stale_tick(now);
+        }
         let mut meter = self.meter;
-        let square = meter.sample(now, price, self.config.checked()?.rate_window)?;
+        let square = meter.sample(
+            now,
+            price,
+            self.config.checked()?.rate_window,
+            self.second_closed != 0,
+        )?;
         if self.phase()? == Phase::Live {
             let second = elapsed(now, self.opened_at);
             if second < SEASON_SECONDS {
@@ -81,6 +111,8 @@ impl MarketState {
             }
         }
         self.last_at = now;
+        self.published_at = published_at;
+        self.second_closed = 0;
         self.meter = meter;
         Ok(())
     }

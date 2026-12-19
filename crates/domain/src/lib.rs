@@ -1,5 +1,5 @@
-//! Integer-only market logic. The caller authenticates accounts, checks feed
-//! freshness at publication and supplies chain time in whole seconds.
+//! Integer-only market logic. The caller authenticates accounts and
+//! supplies chain and oracle times in whole seconds.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -21,6 +21,7 @@ pub const TRADE_SECONDS: u64 = 90;
 pub const SEASON_SECONDS: u64 = 120;
 pub const FEE_PPM: u32 = 10_000;
 pub const SEED_MAX: u64 = 5_000 * SHARE;
+pub const MIN_INITIAL_TREASURY: u64 = 100_000 * SHARE;
 pub const SEED_MIN: u64 = 100 * SHARE;
 pub const GRANT: u64 = 1_000 * SHARE;
 pub const MIN_TRADE: u64 = SHARE / 100;
@@ -32,6 +33,7 @@ pub const RATE_WINDOW: u32 = 600;
 pub const STRIKE_MUL_PPM: u64 = PPM;
 pub const WARMUP_SECONDS: u32 = 300;
 pub const MIN_COVERED_SECONDS: u8 = 100;
+pub const MAX_CLOCK_SKEW: u64 = 2;
 pub const MAX_PRICE_AGE: u64 = 5;
 pub const BELL_RETRY: u64 = 15;
 pub const BELL_TIMEOUT: u64 = 600;
@@ -78,6 +80,7 @@ pub enum MarketError {
     InvalidCheckpoint = 35,
     FeeConsumesTrade = 36,
     AlreadyInitialized = 37,
+    TreasuryTooSmall = 38,
 }
 
 pub type MarketResult<T> = Result<T, MarketError>;
@@ -88,6 +91,15 @@ fn add(a: u64, b: u64) -> MarketResult<u64> {
 
 fn narrow(value: u128) -> MarketResult<u64> {
     u64::try_from(value).map_err(|_| MarketError::Overflow)
+}
+
+pub fn is_fresh(now: i64, published_at: i64) -> bool {
+    let limit = if published_at > now {
+        MAX_CLOCK_SKEW
+    } else {
+        MAX_PRICE_AGE
+    };
+    now.abs_diff(published_at) <= limit
 }
 
 fn elapsed(now: i64, since: i64) -> u64 {

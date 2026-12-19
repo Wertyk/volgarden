@@ -1,9 +1,11 @@
 import * as fc from "fast-check";
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import vectors from "../../../crates/domain/vectors/market.json";
 import {
   forecastPayout,
   impliedRate,
+  openingMeter,
+  openingRate,
   payoutPpm,
   phaseAt,
   positionValue,
@@ -88,6 +90,7 @@ it.each(vectors)("Rust $kind %#", ({ kind, input, expected }) => {
         v: s.rate,
         bell: s.bell,
         void: s.void,
+        void_reason: s.voidReason,
         escrow: s.escrow,
         pool: s.pool,
         storm_ppm: s.stormPpm,
@@ -132,22 +135,33 @@ it.each(vectors)("Rust $kind %#", ({ kind, input, expected }) => {
       for (let i = -read("flat_seconds"); i <= 0n; i++)
         meter = samplePrice(meter, i, read("initial_price"), config.rateWindow);
       for (const [t, p] of input.ticks ?? [])
-        meter = samplePrice(meter, BigInt(t), BigInt(p), config.rateWindow);
-      const q = quoteBuy(
-        { ...market, phase: "idle", lastAt: meter.lastTickAt, meter, config },
-        player,
-        read("buy_at"),
-        "storm",
-        1000000n,
-      );
+        meter = samplePrice(
+          meter,
+          BigInt(t),
+          BigInt(p),
+          config.rateWindow,
+          BigInt(t) + read("publication_offset"),
+        );
+      const m = { ...market, phase: "idle" as const, lastAt: meter.lastTickAt, meter, config };
+      const q = quoteBuy(m, player, read("buy_at"), "storm", 1000000n);
+      if (q.ok) meter = openingMeter(m, read("buy_at"));
       const stats = {
+        published_at: meter.publishedAt,
+        second_closed: meter.secondClosed,
         measured_seconds: meter.measuredSeconds,
         rate: meter.rate,
         n: meter.n,
         second_sum: meter.secondSum,
       };
       return check(
-        q.ok ? { ...stats, k: q.strike, opened_at: q.openedAt } : { ...stats, error: q.error },
+        q.ok
+          ? {
+              ...stats,
+              opening_rate: openingRate(m, read("buy_at")),
+              k: q.strike,
+              opened_at: q.openedAt,
+            }
+          : { ...stats, error: q.error },
       );
     }
     default:
@@ -198,7 +212,7 @@ it("handles the clock boundaries, drift, price, rates and forecast", () => {
   ).toEqual({ phase: "warmingUp", secondsLeft: 1n });
   expect(phaseAt(market, 189n)).toEqual({ phase: "trading", secondsLeft: 1n });
   expect(phaseAt({ ...market, lastAt: 190n }, 189n)).toEqual({ phase: "locked", secondsLeft: 30n });
-  expect(phaseAt({ ...market, phase: "drawing", firstBellAt: 220n }, 235n)).toEqual({
+  expect(phaseAt({ ...market, phase: "drawing" }, 235n)).toEqual({
     phase: "drawing",
     secondsLeft: 585n,
   });
@@ -251,4 +265,59 @@ it("rejects amounts and limits outside u64 instead of encoding a truncated instr
     ok: false,
     error: "Overflow",
   });
+});
+
+it("checks the publication age when opening even if the last tick just arrived", () => {
+  const m = { ...market, phase: "idle" as const, meter: { ...market.meter, publishedAt: 95n } };
+  expect(quoteBuy(m, player, 100n, "calm", 10000n).ok).toBe(true);
+  expect(quoteBuy(m, player, 101n, "calm", 10000n)).toEqual({ ok: false, error: "StalePrice" });
+});
+
+it("previews the last observed second before warm-up and strike checks", () => {
+  const meter = { ...market.meter, measuredSeconds: 299, n: 299, rate: 0n, secondSum: 3000000000n };
+  const m = { ...market, phase: "idle" as const, meter };
+  expect(phaseAt(m, 101n)).toEqual({ phase: "idle", secondsLeft: 0n });
+  const q = quoteBuy(m, player, 101n, "storm", 10000n);
+  expect(q).toMatchObject({ ok: true, strike: 10000000n });
+  const ticked = samplePrice(meter, 101n, meter.prevPrice, 600);
+  expect(quoteBuy({ ...m, meter: ticked }, player, 101n, "storm", 10000n)).toEqual(q);
+  expect(meter.measuredSeconds).toBe(299);
+});
+
+it("uses the opening deadline even for a delayed draw", () => {
+  const m = { ...market, phase: "drawing" as const, bellRequestedAt: 819n };
+  expect(phaseAt(m, 819n)).toEqual({ phase: "drawing", secondsLeft: 1n });
+  expect(phaseAt(m, 820n).secondsLeft).toBe(0n);
+  expect(phaseAt({ ...m, lastAt: 821n }, 819n).secondsLeft).toBe(0n);
+  for (const phase of ["live", "drawing"] as const) {
+    for (const coveredSeconds of [0, 100]) {
+      const settled = settlement({ ...m, phase, coveredSeconds, lastAt: 820n }, 13n);
+      expectTypeOf(settled.voidReason).toEqualTypeOf<typeof result.voidReason>();
+      expect(settled).toMatchObject({ void: true, voidReason: 2, bell: 0, stormPpm: 500000n });
+    }
+  }
+});
+
+it("previews the same strike on either side of an unchanged tick after a gap", () => {
+  const meter = { ...market.meter, secondSum: 300000000000n };
+  const m = { ...market, phase: "idle" as const, meter };
+  const ticked = samplePrice(meter, 105n, meter.prevPrice, 600);
+  expect(quoteBuy(m, player, 105n, "calm", 10000n)).toEqual(
+    quoteBuy({ ...m, meter: ticked }, player, 105n, "calm", 10000n),
+  );
+  expect(samplePrice(openingMeter(m, 105n), 105n, meter.prevPrice, 600)).toEqual(ticked);
+});
+
+it("keeps the accepted publication and pending sum when a tick is stale", () => {
+  const meter = { ...market.meter, secondSum: 12345n };
+  for (const age of [-3n, -2n, 5n, 6n]) {
+    const next = samplePrice(meter, 101n, 101n, 600, 101n - age);
+    if (age < -2n || age > 5n) expect(next).toEqual({ ...meter, staleTicks: 1n });
+    else
+      expect(next).toMatchObject({
+        prevPrice: 101n,
+        publishedAt: 101n - age,
+        measuredSeconds: 301,
+      });
+  }
 });

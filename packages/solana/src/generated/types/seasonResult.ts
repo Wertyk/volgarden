@@ -8,10 +8,6 @@
 
 import {
   combineCodec,
-  fixDecoderSize,
-  fixEncoderSize,
-  getBytesDecoder,
-  getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
   getU32Decoder,
@@ -23,7 +19,6 @@ import {
   type FixedSizeCodec,
   type FixedSizeDecoder,
   type FixedSizeEncoder,
-  type ReadonlyUint8Array,
 } from "@solana/kit";
 
 export type SeasonResult = {
@@ -35,7 +30,8 @@ export type SeasonResult = {
   openPositions: number;
   bell: number;
   void: number;
-  padding: ReadonlyUint8Array;
+  voidReason: number;
+  padding: number;
 };
 
 export type SeasonResultArgs = {
@@ -47,7 +43,8 @@ export type SeasonResultArgs = {
   openPositions: number;
   bell: number;
   void: number;
-  padding: ReadonlyUint8Array;
+  voidReason: number;
+  padding: number;
 };
 
 export function getSeasonResultEncoder(): FixedSizeEncoder<SeasonResultArgs> {
@@ -60,7 +57,8 @@ export function getSeasonResultEncoder(): FixedSizeEncoder<SeasonResultArgs> {
     ["openPositions", getU32Encoder()],
     ["bell", getU8Encoder()],
     ["void", getU8Encoder()],
-    ["padding", fixEncoderSize(getBytesEncoder(), 2)],
+    ["voidReason", getU8Encoder()],
+    ["padding", getU8Encoder()],
   ]);
 }
 
@@ -74,7 +72,8 @@ export function getSeasonResultDecoder(): FixedSizeDecoder<SeasonResult> {
     ["openPositions", getU32Decoder()],
     ["bell", getU8Decoder()],
     ["void", getU8Decoder()],
-    ["padding", fixDecoderSize(getBytesDecoder(), 2)],
+    ["voidReason", getU8Decoder()],
+    ["padding", getU8Decoder()],
   ]);
 }
 

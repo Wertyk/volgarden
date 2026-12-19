@@ -279,7 +279,9 @@ fn simulate(seasons: Vec<Season>, config: Config) -> Coverage {
                 } else {
                     let mut seed = [0; 32];
                     seed[..8].copy_from_slice(&s.random.to_le_bytes());
-                    game.market.ring(game.market.season_id, seed).unwrap();
+                    game.market
+                        .ring(game.market.season_id, seed, now + 15)
+                        .unwrap();
                     now += 15;
                 }
             }
@@ -358,7 +360,7 @@ fn play_season(m: &mut MarketState, player: &mut PlayerState, id: u64) {
         m.record_tick(now + second, 100).unwrap();
     }
     assert_eq!(m.request_bell(now + 120), Ok(BellAction::RequestRandomness));
-    let r = m.ring(id, [0; 32]).unwrap();
+    let r = m.ring(id, [0; 32], now + 120).unwrap();
     assert_eq!(r.open_positions, 1);
     assert_eq!(r.escrow, player.calm);
     assert_eq!(m.results[id as usize % RESULT_SLOTS], r);

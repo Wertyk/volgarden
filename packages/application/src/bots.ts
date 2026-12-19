@@ -58,16 +58,26 @@ export class RunBots {
   private readonly owners: Set<string>;
   constructor(
     private readonly game: Game & { random: Random; log: Log },
-    private readonly bots: readonly Bot[],
+    private bots: readonly Bot[],
     private readonly cap = 100n * SHARE,
   ) {
     this.owners = new Set(bots.map((b) => b.owner));
+  }
+  stop() {
+    this.session++;
+    this.idleSince = undefined;
+  }
+  replace(bots: readonly Bot[]) {
+    this.stop();
+    this.bots = bots;
+    // Keep retired owners in the gross season cap.
+    for (const bot of bots) this.owners.add(bot.owner);
   }
   async step(m: MarketView, visitors: number) {
     const { clock, random, store, log } = this.game;
     const now = clock.nowMs();
     const phase = phaseAt(m, seconds(clock)).phase;
-    if (visitors <= 0) this.session++;
+    if (visitors <= 0) this.stop();
     if (visitors <= 0 || phase !== "idle") this.idleSince = undefined;
     if (!this.bots.length || visitors <= 0 || this.busy) return;
     if (phase === "idle") {

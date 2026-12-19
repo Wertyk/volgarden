@@ -105,7 +105,7 @@ function status(m: MarketView, slot: bigint) {
     slot,
     crank: m.crank,
     crankSequence: m.crankSequence,
-    crankHealth: !m.crank ? "unscheduled" : silent > 100n ? "silent" : "healthy",
+    crankHealth: !m.crank ? "unscheduled" : silent >= 100n ? "silent" : "healthy",
     slotsSinceTick: m.lastTickSlot ? silent : null,
     lastFreshTickAgeSeconds: m.meter.samples ? now - m.meter.lastTickAt : null,
     config: m.config,

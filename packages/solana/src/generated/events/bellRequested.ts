@@ -17,6 +17,8 @@ import {
   getConstantEncoder,
   getHiddenPrefixDecoder,
   getHiddenPrefixEncoder,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU64Decoder,
@@ -40,12 +42,14 @@ export function getBellRequestedEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type BellRequestedEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   attempt: bigint;
 };
 
 export type BellRequestedEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   attempt: number | bigint;
 };
@@ -55,6 +59,7 @@ export function getBellRequestedEventEncoder(): FixedSizeEncoder<BellRequestedEv
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["attempt", getU64Encoder()],
     ]),
@@ -67,6 +72,7 @@ export function getBellRequestedEventDecoder(): FixedSizeDecoder<BellRequestedEv
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["attempt", getU64Decoder()],
     ]),

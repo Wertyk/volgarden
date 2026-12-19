@@ -1,16 +1,17 @@
 import {
-  AccountRole,
   type Address,
   address,
+  getBase58Decoder,
+  getBase64Encoder,
+  getTransactionDecoder,
   type Instruction,
   type TransactionPartialSigner,
 } from "@solana/kit";
-import type { BeforeSend, GameActions, Pending } from "@volgarden/application";
+import type { BeforeSend, GameActions, Pending, TxStatus } from "@volgarden/application";
 import type { Side } from "@volgarden/domain";
 import { fetchAccount, readMarket } from "./accounts";
 import { crankAddress } from "./addresses";
 import {
-  ASSOCIATED_TOKEN_PROGRAM,
   type Clients,
   type GardenConfig,
   SYSTEM_PROGRAM,
@@ -34,8 +35,11 @@ import {
   getWithdrawInstructionAsync,
 } from "./generated";
 import { TransactionSender } from "./sender";
+import { buildRejoin, buildWithdraw, createAta, type Sponsorship } from "./sponsored";
 
 export interface Signers {
+  sponsored?: Sponsorship;
+  beforeTrade?: BeforeSend;
   sponsor?: TransactionPartialSigner;
   admin?: TransactionPartialSigner;
   keeper?: TransactionPartialSigner;
@@ -45,23 +49,6 @@ export function createSenders(clients: Clients) {
   return {
     base: new TransactionSender(clients.base, "base"),
     rollup: new TransactionSender(clients.rollup, "rollup"),
-  };
-}
-
-// SPL Associated Token Account CreateIdempotent. Include in the same transaction
-// as withdrawal so a failed payment cannot leave a separate rent charge.
-function createAta(payer: Address, ata: Address, owner: Address, mint: Address): Instruction {
-  return {
-    programAddress: ASSOCIATED_TOKEN_PROGRAM,
-    data: new Uint8Array([1]),
-    accounts: [
-      { address: payer, role: AccountRole.WRITABLE_SIGNER },
-      { address: ata, role: AccountRole.WRITABLE },
-      ...[owner, mint, SYSTEM_PROGRAM, TOKEN_PROGRAM].map((address) => ({
-        address,
-        role: AccountRole.READONLY,
-      })),
-    ],
   };
 }
 
@@ -105,15 +92,29 @@ export class SolanaGameActions implements GameActions {
     };
   }
   async join(id: string) {
+    await this.joinWithReceipt(id);
+  }
+  async joinWithReceipt(id: string, save?: BeforeSend) {
     const owner = address(id);
     const ix = await getJoinInstructionAsync(
       { ...(await this.delegation(owner)), owner },
       this.options,
     );
-    await this.senders.base.send(this.sponsor, [ix]);
+    return this.senders.base.send(this.sponsor, [ix], save);
   }
   async rejoin(id: string) {
     const owner = this.owner(id);
+    const relay = this.signers.sponsored;
+    if (relay) {
+      const packet = await buildRejoin(
+        this.c,
+        owner,
+        relay.sponsor,
+        await this.senders.base.warm(),
+      );
+      await relay.send("rejoin", packet);
+      return;
+    }
     const ix = await getRejoinInstructionAsync(
       { ...(await this.delegation(owner.address)), owner },
       this.options,
@@ -132,7 +133,7 @@ export class SolanaGameActions implements GameActions {
     const ix = buy
       ? await getBuyInstructionAsync({ ...args, amount: input }, this.options)
       : await getSellInstructionAsync({ ...args, shares: input }, this.options);
-    const signature = await this.senders.rollup.send(owner, [ix]);
+    const signature = await this.senders.rollup.send(owner, [ix], this.signers.beforeTrade);
     const logs = await this.senders.rollup.logs(signature);
     for (const event of decodeEvents(logs, this.c.program)) {
       if (event.kind !== "Traded") continue;
@@ -179,6 +180,34 @@ export class SolanaGameActions implements GameActions {
     const target = address(to);
     const { value } = await fetchAccount(this.clients.base, target);
     const existing = value?.owner === TOKEN_PROGRAM;
+    const relay = this.signers.sponsored;
+    if (relay) {
+      const lifetime = await this.senders.base.warm();
+      const packet = await buildWithdraw(
+        this.c,
+        owner,
+        relay.sponsor,
+        target,
+        amount,
+        lifetime,
+        existing,
+      );
+      // The fee payer's signature only becomes known after the HTTP reply.
+      // Journal the second signature first so a lost reply can be reconciled.
+      const sig = getTransactionDecoder().decode(getBase64Encoder().encode(packet)).signatures[
+        owner.address
+      ];
+      if (!sig) throw Error("Missing owner signature");
+      const player = await this.c.player(owner.address);
+      const { lastValidBlockHeight } = lifetime;
+      await save({
+        signature: `sponsored:${player}:${getBase58Decoder().decode(sig)}`,
+        lastValidBlockHeight,
+      });
+      const signature = await relay.send("withdraw", packet);
+      await save({ signature, lastValidBlockHeight });
+      return;
+    }
     const destination = existing ? target : await tokenAccount(target, this.c.mint);
     const ix = await getWithdrawInstructionAsync(
       { owner, market: this.c.market, amount, destination },
@@ -190,7 +219,30 @@ export class SolanaGameActions implements GameActions {
     await this.senders.base.send(this.sponsor, instructions, save);
   }
   status(layer: keyof Clients, tx: Pending) {
+    if (layer === "base" && tx.signature.startsWith("sponsored:")) return this.sponsoredStatus(tx);
     return this.senders[layer].status(tx);
+  }
+  private async sponsoredStatus(tx: Pending): Promise<TxStatus> {
+    const [, player, ownerSignature] = tx.signature.split(":");
+    const { base } = this.clients;
+    const options = { abortSignal: AbortSignal.timeout(10000) };
+    const rows = await base
+      .getSignaturesForAddress(address(player), { commitment: "confirmed", limit: 8 })
+      .send(options);
+    for (const row of rows) {
+      const entry = await base
+        .getTransaction(row.signature, {
+          commitment: "confirmed",
+          encoding: "json",
+          maxSupportedTransactionVersion: 0,
+        })
+        .send(options);
+      if (entry?.transaction.signatures[1] === ownerSignature && entry.meta)
+        return entry.meta.err ? "failed" : "confirmed";
+    }
+    // CashOut checks the original balance again before retrying an expired transfer.
+    const height = await base.getBlockHeight({ commitment: "finalized" }).send(options);
+    return height > tx.lastValidBlockHeight ? "expired" : "pending";
   }
   private fallback() {
     return getTickFallbackInstruction(
@@ -212,7 +264,7 @@ export class SolanaGameActions implements GameActions {
     const instructions: Instruction[] = [];
     let sequence = m.crankSequence;
     if (mode === "repair" && active) {
-      if (context.slot - m.lastTickSlot <= 100n) return;
+      if (context.slot - m.lastTickSlot < 100n) return;
       // The program verifies silence again before cancel and replacement, atomically.
       instructions.push(this.fallback());
     }

@@ -13,6 +13,9 @@ pub struct Options {
     /// Write JSON here and Markdown to stdout. Use - for JSON alone on stdout.
     #[arg(long)]
     pub json: Option<PathBuf>,
+    /// Keep a continuous crank across gaps up to this many seconds, inclusive.
+    #[arg(long, default_value_t = 60)]
+    pub max_gap_seconds: u32,
     /// Run all 84 window, multiplier and fee combinations.
     #[arg(long, conflicts_with_all = ["rate_window", "strike_mul_ppm", "fee_ppm"])]
     pub sweep: bool,

@@ -134,7 +134,8 @@ pub struct SeasonResult {
     pub open_positions: u32,
     pub bell: u8,
     pub void: u8,
-    pub padding: [u8; 2],
+    pub void_reason: u8,
+    pub padding: u8,
 }
 
 impl SeasonResult {
@@ -154,7 +155,7 @@ pub struct MarketState {
     pub season_id: u64,
     pub opened_at: i64,
     pub bell_requested_at: i64,
-    pub first_bell_at: i64,
+    pub published_at: i64,
     pub last_at: i64,
     pub k: u64,
     pub storm_reserve: u64,
@@ -168,7 +169,8 @@ pub struct MarketState {
     pub covered_seconds: u8,
     /// Length of the prefix with measured or forward-filled checkpoints.
     pub filled: u8,
-    pub padding: u8,
+    /// Opening already closed the last observed second before the next tick.
+    pub second_closed: u8,
     pub checkpoints: [Checkpoint; SEASON_SECONDS as usize],
     pub results: [SeasonResult; RESULT_SLOTS],
 }
@@ -179,7 +181,13 @@ impl MarketState {
         if bytemuck::bytes_of(self).iter().any(|&byte| byte != 0) {
             return Err(AlreadyInitialized);
         }
-        self.set_initial_values(treasury, config.checked()?);
+        let config = config.checked()?;
+        // After initialization there is no refill. Below 10 * SEED_MIN
+        // new seasons stop, but outstanding positions remain harvestable.
+        if treasury < MIN_INITIAL_TREASURY {
+            return Err(TreasuryTooSmall);
+        }
+        self.set_initial_values(treasury, config);
         Ok(())
     }
 

@@ -48,7 +48,7 @@ export type MarketState = {
   seasonId: bigint;
   openedAt: bigint;
   bellRequestedAt: bigint;
-  firstBellAt: bigint;
+  publishedAt: bigint;
   lastAt: bigint;
   k: bigint;
   stormReserve: bigint;
@@ -61,7 +61,7 @@ export type MarketState = {
   phase: number;
   coveredSeconds: number;
   filled: number;
-  padding: number;
+  secondClosed: number;
   checkpoints: Array<Checkpoint>;
   results: Array<SeasonResult>;
 };
@@ -71,7 +71,7 @@ export type MarketStateArgs = {
   seasonId: number | bigint;
   openedAt: number | bigint;
   bellRequestedAt: number | bigint;
-  firstBellAt: number | bigint;
+  publishedAt: number | bigint;
   lastAt: number | bigint;
   k: number | bigint;
   stormReserve: number | bigint;
@@ -84,7 +84,7 @@ export type MarketStateArgs = {
   phase: number;
   coveredSeconds: number;
   filled: number;
-  padding: number;
+  secondClosed: number;
   checkpoints: Array<CheckpointArgs>;
   results: Array<SeasonResultArgs>;
 };
@@ -95,7 +95,7 @@ export function getMarketStateEncoder(): FixedSizeEncoder<MarketStateArgs> {
     ["seasonId", getU64Encoder()],
     ["openedAt", getI64Encoder()],
     ["bellRequestedAt", getI64Encoder()],
-    ["firstBellAt", getI64Encoder()],
+    ["publishedAt", getI64Encoder()],
     ["lastAt", getI64Encoder()],
     ["k", getU64Encoder()],
     ["stormReserve", getU64Encoder()],
@@ -108,7 +108,7 @@ export function getMarketStateEncoder(): FixedSizeEncoder<MarketStateArgs> {
     ["phase", getU8Encoder()],
     ["coveredSeconds", getU8Encoder()],
     ["filled", getU8Encoder()],
-    ["padding", getU8Encoder()],
+    ["secondClosed", getU8Encoder()],
     ["checkpoints", getArrayEncoder(getCheckpointEncoder(), { size: 120 })],
     ["results", getArrayEncoder(getSeasonResultEncoder(), { size: 32 })],
   ]);
@@ -120,7 +120,7 @@ export function getMarketStateDecoder(): FixedSizeDecoder<MarketState> {
     ["seasonId", getU64Decoder()],
     ["openedAt", getI64Decoder()],
     ["bellRequestedAt", getI64Decoder()],
-    ["firstBellAt", getI64Decoder()],
+    ["publishedAt", getI64Decoder()],
     ["lastAt", getI64Decoder()],
     ["k", getU64Decoder()],
     ["stormReserve", getU64Decoder()],
@@ -133,7 +133,7 @@ export function getMarketStateDecoder(): FixedSizeDecoder<MarketState> {
     ["phase", getU8Decoder()],
     ["coveredSeconds", getU8Decoder()],
     ["filled", getU8Decoder()],
-    ["padding", getU8Decoder()],
+    ["secondClosed", getU8Decoder()],
     ["checkpoints", getArrayDecoder(getCheckpointDecoder(), { size: 120 })],
     ["results", getArrayDecoder(getSeasonResultDecoder(), { size: 32 })],
   ]);

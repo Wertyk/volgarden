@@ -89,11 +89,13 @@ export const VOLGARDEN_ERROR__INVALID_CHECKPOINT = 0x1793; // 6035
 export const VOLGARDEN_ERROR__FEE_CONSUMES_TRADE = 0x1794; // 6036
 /** AlreadyInitialized: Market state has already been initialized */
 export const VOLGARDEN_ERROR__ALREADY_INITIALIZED = 0x1795; // 6037
+/** TreasuryTooSmall: Initial treasury must be at least 100,000 DEW */
+export const VOLGARDEN_ERROR__TREASURY_TOO_SMALL = 0x1796; // 6038
 /** MarketBusy: This operation requires an idle market */
 export const VOLGARDEN_ERROR__MARKET_BUSY = 0x17d4; // 6100
 /** InvalidSchedule: The crank address or schedule state is invalid */
 export const VOLGARDEN_ERROR__INVALID_SCHEDULE = 0x17d5; // 6101
-/** CrankActive: The last tick was at most 100 slots ago */
+/** CrankActive: The last tick was fewer than 100 slots ago */
 export const VOLGARDEN_ERROR__CRANK_ACTIVE = 0x17d6; // 6102
 /** VaultDestination: The destination must be different from the vault */
 export const VOLGARDEN_ERROR__VAULT_DESTINATION = 0x17d7; // 6103
@@ -142,6 +144,7 @@ export type VolgardenError =
   | typeof VOLGARDEN_ERROR__STALE_PRICE
   | typeof VOLGARDEN_ERROR__TRADE_TOO_SMALL
   | typeof VOLGARDEN_ERROR__TRADING_CLOSED
+  | typeof VOLGARDEN_ERROR__TREASURY_TOO_SMALL
   | typeof VOLGARDEN_ERROR__VAULT_DESTINATION
   | typeof VOLGARDEN_ERROR__WARMING_UP
   | typeof VOLGARDEN_ERROR__WRONG_SEASON
@@ -155,7 +158,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [VOLGARDEN_ERROR__BELL_NOT_EXPIRED]: `The bell timeout has not elapsed`,
     [VOLGARDEN_ERROR__BELL_TOO_EARLY]: `The measurement period has not ended`,
     [VOLGARDEN_ERROR__COMMIT_LIMIT]: `This market has reached its limit of ten regular commits`,
-    [VOLGARDEN_ERROR__CRANK_ACTIVE]: `The last tick was at most 100 slots ago`,
+    [VOLGARDEN_ERROR__CRANK_ACTIVE]: `The last tick was fewer than 100 slots ago`,
     [VOLGARDEN_ERROR__FEE_CONSUMES_TRADE]: `Fee consumes the entire trade`,
     [VOLGARDEN_ERROR__INSUFFICIENT_BALANCE]: `Insufficient player balance`,
     [VOLGARDEN_ERROR__INSUFFICIENT_ESCROW]: `Escrow cannot cover the payout`,
@@ -189,6 +192,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [VOLGARDEN_ERROR__STALE_PRICE]: `The last price is stale`,
     [VOLGARDEN_ERROR__TRADE_TOO_SMALL]: `Trade is below the minimum size`,
     [VOLGARDEN_ERROR__TRADING_CLOSED]: `Trading is closed for this season`,
+    [VOLGARDEN_ERROR__TREASURY_TOO_SMALL]: `Initial treasury must be at least 100,000 DEW`,
     [VOLGARDEN_ERROR__VAULT_DESTINATION]: `The destination must be different from the vault`,
     [VOLGARDEN_ERROR__WARMING_UP]: `The market needs more measured seconds`,
     [VOLGARDEN_ERROR__WRONG_SEASON]: `The season does not match`,

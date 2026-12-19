@@ -42,10 +42,12 @@ export function readMarket(c: GardenConfig, value: RawAccount | null): Market {
   return account;
 }
 export function marketView(m: Market): MarketView {
-  const { k, padding: _, phase, results, config, ...state } = m.state;
+  const { k, publishedAt, secondClosed, meter, phase, results, config, ...state } = m.state;
   const { lastTickSlot, crank, crankSequence, seasonSamples, bellAttempt } = m;
+  if (secondClosed > 1) throw Error("Invalid meter state");
   return {
     ...state,
+    meter: { ...meter, publishedAt, secondClosed: secondClosed === 1 },
     phase: (["idle", "live", "drawing"] as const)[phase],
     strike: k,
     config: { ...config, feePpm: BigInt(config.feePpm) },
@@ -56,9 +58,14 @@ export function marketView(m: Market): MarketView {
     bellAttempt,
     results: results
       .filter((r) => r.seasonId !== 0n)
-      .map(({ k, v, void: flag, padding: _, ...r }) => {
-        if (flag > 1) throw Error("Invalid season result");
-        return { ...r, rate: v, strike: k, void: flag === 1 };
+      .map(({ k, v, void: flag, voidReason, padding: _, ...r }) => {
+        if (
+          flag > 1 ||
+          (voidReason !== 0 && voidReason !== 1 && voidReason !== 2) ||
+          (flag === 1) !== (voidReason !== 0)
+        )
+          throw Error("Invalid season result");
+        return { ...r, rate: v, strike: k, void: flag === 1, voidReason };
       }),
   };
 }

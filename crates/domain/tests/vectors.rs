@@ -175,7 +175,7 @@ fn settlements(cases: &mut Vec<Value>) {
         } else {
             let mut seed = [0; 32];
             seed[..8].copy_from_slice(&draw.to_le_bytes());
-            m.ring(1, seed).unwrap()
+            m.ring(1, seed, 120).unwrap()
         };
         let pool = m.treasury - treasury;
         let sums: Vec<_> = m.checkpoints[90..].iter().map(|c| c.sum_sq).collect();
@@ -188,7 +188,7 @@ fn settlements(cases: &mut Vec<Value>) {
                 "calm_reserve":pool+r.escrow-a.calm-b.calm,
                 "open_positions":r.open_positions
             }),
-            json!({"void":r.is_void().unwrap(),"bell":r.bell,"v":r.v,"storm_ppm":r.storm_ppm,
+            json!({"void":r.is_void().unwrap(),"void_reason":r.void_reason,"bell":r.bell,"v":r.v,"storm_ppm":r.storm_ppm,
             "calm_ppm":PPM-r.storm_ppm,"pool":pool,"escrow":r.escrow}),
         ));
         for mut p in [a, b] {
@@ -212,37 +212,47 @@ fn settlements(cases: &mut Vec<Value>) {
 fn openings(cases: &mut Vec<Value>) {
     // One tick per second at the initial price from -flat_seconds through
     // zero inclusive, then explicit [time, price] pairs and the opening buy.
-    for (window, seconds, ticks, buy_at) in [
-        (600, 0, vec![[0, 10100], [1, 10100], [3, 10201]], 3),
-        (600, 0, vec![[3600, 10060]], 3600),
-        (1, 299, vec![[0, 10100]], 0),
-        (1, 299, vec![[0, 10100], [1, 10100]], 1),
-        (600, 299, vec![[0, 10100], [1, 10100]], -3599),
-        (600, 300, vec![[2, 10100]], 2),
-        (1800, 300, vec![[3600, 10060]], 3600),
+    for (window, seconds, ticks, buy_at, publication_offset) in [
+        (600, 0, vec![[0, 10100], [1, 10100], [3, 10201]], 3, 0),
+        (600, 0, vec![[3600, 10060]], 3600, 0),
+        (1, 299, vec![[0, 10100]], 0, 0),
+        (1, 299, vec![[0, 10100], [1, 10100]], 1, 0),
+        (600, 299, vec![[0, 10100], [1, 10100]], -3599, 0),
+        (600, 300, vec![[2, 10100]], 2, 0),
+        (1800, 300, vec![[3600, 10060]], 3600, 0),
+        (600, 299, vec![[0, 10100]], 1, 0),
+        (600, 299, vec![[0, 10100], [1, 10100]], 1, 0),
+        (600, 300, vec![[2, 10100]], 3, -5),
+        (600, 300, vec![[2, 10100]], 9, 2),
+        (600, 300, vec![[2, 10100], [9, 10100]], 9, 2),
+        (600, 300, vec![[2, 10100]], 10, 2),
     ] {
         let config = Config::new(window, PPM, FEE_PPM, SEED_MAX).unwrap();
         let mut m = MarketState::with_config(100_000 * SHARE, config);
         flat_ticks(&mut m, seconds, 10000);
         for &[t, price] in &ticks {
-            m.record_tick(t, price).unwrap();
+            m.record_price(t, price, t + publication_offset).unwrap();
         }
-        let mut expected = json!({
-            "n":m.meter.n, "measured_seconds":m.meter.measured_seconds,
-            "rate":m.meter.rate, "second_sum":m.meter.second_sum
-        });
+        let mut expected = json!({});
         match m.buy(&mut PlayerState::new(GRANT), buy_at, Side::Storm, SHARE, 0) {
-            Ok(_) => {
+            Ok(quote) => {
+                expected["opening_rate"] = json!(quote.rate);
                 expected["k"] = json!(m.k);
                 expected["opened_at"] = json!(m.opened_at);
             }
             Err(error) => expected["error"] = json!(format!("{error:?}")),
         }
+        expected["n"] = json!(m.meter.n);
+        expected["measured_seconds"] = json!(m.meter.measured_seconds);
+        expected["rate"] = json!(m.meter.rate);
+        expected["second_sum"] = json!(m.meter.second_sum);
+        expected["second_closed"] = json!(m.second_closed == 1);
+        expected["published_at"] = json!(m.published_at);
         cases.push(case(
             "opening",
             json!({
                 "rate_window":window, "strike_mul_ppm":PPM, "flat_seconds":seconds,
-                "initial_price":10000, "ticks":ticks, "buy_at":buy_at
+                "initial_price":10000, "ticks":ticks, "buy_at":buy_at, "publication_offset":publication_offset
             }),
             expected,
         ));

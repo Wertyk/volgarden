@@ -66,7 +66,7 @@ it("checks existing ownership, crank, config and commit ordinal before sending",
       jsonrpc: "2.0",
       id: "1",
       result: {
-        context: { slot: 1100 },
+        context: { slot: 1099 },
         value: { owner, data: [getBase64Decoder().decode(data), "base64"] },
       },
     })) as RpcTransport);
@@ -83,6 +83,10 @@ it("checks existing ownership, crank, config and commit ordinal before sending",
     await runCommand(command, ctx);
   data.set(getAddressEncoder().encode(VALIDATOR), 72);
   await runCommand("schedule", ctx);
+  expect(await runCommand("status", ctx)).toMatchObject({
+    crankHealth: "healthy",
+    slotsSinceTick: 99n,
+  });
   await runCommand("repair", ctx);
   expect(l1).not.toHaveBeenCalled();
   expect(er).not.toHaveBeenCalled();
@@ -109,7 +113,7 @@ it("builds base setup and atomic crank recovery against the current sequence", a
   const rpc = (base: boolean) =>
     createSolanaRpcFromTransport((async ({ payload }: { payload: unknown }) => {
       const { id, method } = payload as { id: string; method: string };
-      const context = { slot: 1101 };
+      const context = { slot: 1100 };
       const value = exists
         ? {
             owner: base && delegated ? DELEGATION_PROGRAM_ID : c.program,
@@ -147,7 +151,7 @@ it("builds base setup and atomic crank recovery against the current sequence", a
   data.set(getAddressEncoder().encode(await crankAddress(c.market, 3n)), 72);
   expect(await runCommand("status", ctx)).toMatchObject({
     crankHealth: "silent",
-    slotsSinceTick: 101n,
+    slotsSinceTick: 100n,
   });
   await runCommand("repair", ctx);
   expect(kinds(er.mock.calls[0][1])).toEqual([VolgardenInstruction.ScheduleTick]);

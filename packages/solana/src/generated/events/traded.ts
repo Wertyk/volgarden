@@ -19,6 +19,8 @@ import {
   getConstantEncoder,
   getHiddenPrefixDecoder,
   getHiddenPrefixEncoder,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU64Decoder,
@@ -45,6 +47,7 @@ export function getTradedEventDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type TradedEvent = {
   market: Address;
+  at: bigint;
   seasonId: bigint;
   owner: Address;
   side: number;
@@ -59,6 +62,7 @@ export type TradedEvent = {
 
 export type TradedEventArgs = {
   market: Address | HasAddress;
+  at: number | bigint;
   seasonId: number | bigint;
   owner: Address | HasAddress;
   side: number;
@@ -76,6 +80,7 @@ export function getTradedEventEncoder(): FixedSizeEncoder<TradedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
       ["market", getAddressEncoder()],
+      ["at", getI64Encoder()],
       ["seasonId", getU64Encoder()],
       ["owner", getAddressEncoder()],
       ["side", getU8Encoder()],
@@ -95,6 +100,7 @@ export function getTradedEventDecoder(): FixedSizeDecoder<TradedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
       ["market", getAddressDecoder()],
+      ["at", getI64Decoder()],
       ["seasonId", getU64Decoder()],
       ["owner", getAddressDecoder()],
       ["side", getU8Decoder()],
