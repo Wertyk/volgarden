@@ -1,0 +1,195 @@
+import { CashOut, JoinGame } from "@volgarden/application";
+import { PPM, SHARE } from "@volgarden/domain";
+import { describe, expect, it, vi } from "vitest";
+import { stormStrength } from "./drawing";
+import { fakeSession, sample } from "./fake";
+import { amountOf, card, dismiss, format, hints, observe, plate, specimen } from "./model";
+import { capture, decode, encode, frames } from "./recording";
+
+describe("field observations", () => {
+  it("uses only distinct account samples, with separate change counts", () => {
+    const m = sample(0);
+    const opening = observe(undefined, m);
+    const a = sample(1);
+    const first = observe(opening, a);
+    expect(observe(first, { ...a, lastAt: a.lastAt + 1n }).points).toEqual(first.points);
+    const b = { ...a, seasonSamples: 2n, meter: { ...a.meter, samples: a.meter.samples + 1n } };
+    const next = observe(first, b);
+    expect(next.points.at(-1)?.move).toBe(0);
+    expect(next.changes).toBe(a.meter.priceChanges - m.meter.priceChanges);
+    expect(next.exact).toBe(true);
+    expect(observe(undefined, sample(158)).exact).toBe(false);
+    expect(observe(next, { ...m, seasonId: 2n }).points).toHaveLength(0);
+  });
+  it("stops counting late ticks and measures both marks on the same scale", () => {
+    const m = sample(1200);
+    const last = observe(undefined, m);
+    const late = observe(last, { ...m, meter: { ...m.meter, priceChanges: 123456n } });
+    expect(late.changes).toBe(last.changes);
+    const view = plate({ ...m, stormReserve: m.calmReserve, sumSq: m.strike * 120n });
+    expect(view.real).toBe(view.expected);
+    expect(view.phase).toBe("locked");
+    expect(plate(sample(900)).secondsLeft).toBe(30);
+    expect(plate(sample(899)).secondsLeft).toBe(1);
+  });
+  it("quotes the grant, respects fees and uses precise cash amounts", () => {
+    const m = sample(300);
+    const buy = card(m, undefined, "storm", 10n * SHARE);
+    expect(buy.out).toBeGreaterThan(0n);
+    expect(buy.out).toBeLessThan((10n * SHARE * PPM) / buy.price);
+    expect(amountOf("10.000001")).toBe(10000001n);
+    expect(amountOf("1.2345678")).toBe(0n);
+    expect(amountOf("1e4")).toBe(0n);
+    expect(format(-12345678n)).toBe("−12.34");
+    expect(specimen("reed")).toEqual(specimen("reed"));
+    expect(specimen("reed")).not.toEqual(specimen("aster"));
+  });
+  it("keeps rounded share prices complementary without rounding the quotes", () => {
+    const m = sample(300);
+    const storm = card(m, undefined, "storm", 10n * SHARE);
+    const calm = card(m, undefined, "calm", 10n * SHARE);
+    expect(storm.price + calm.price).toBe(PPM);
+    expect(amountOf(storm.label) + amountOf(calm.label)).toBe(PPM);
+  });
+  it("rounds the settled split once, including half cents and the endpoints", async () => {
+    const { market } = await fakeSession("result").feed.snapshot();
+    for (const [stormPpm, pair] of [
+      [0n, "0.00, Calm 1.00"],
+      [164999n, "0.16, Calm 0.84"],
+      [165000n, "0.17, Calm 0.83"],
+      [999999n, "1.00, Calm 0.00"],
+    ] as const) {
+      const result = { ...market.results[0], stormPpm };
+      expect(plate({ ...market, results: [result] }).report).toContain(`Storm pays ${pair}`);
+    }
+  });
+  it("drives both weather extremes with the measured returns", async () => {
+    const still = await fakeSession("still").feed.snapshot();
+    const storm = await fakeSession("storm").feed.snapshot();
+    expect(plate(still.market).ratio).toBeLessThan(0.3);
+    expect(plate(storm.market).ratio).toBeGreaterThan(1.4);
+    expect(still.market.strike).toBe(storm.market.strike);
+    expect(still.market.checkpoints).not.toEqual(storm.market.checkpoints);
+  });
+  it("builds the storm continuously on either side of the line", () => {
+    expect(stormStrength(0.25)).toBe(0);
+    expect(stormStrength(1)).toBeGreaterThan(0.5);
+    expect(stormStrength(2)).toBe(1);
+    for (let i = 1; i <= 200; i++) {
+      const step = stormStrength(i / 100) - stormStrength((i - 1) / 100);
+      expect(step).toBeGreaterThanOrEqual(0);
+      expect(step).toBeLessThan(0.03);
+    }
+  });
+  it("uses the settled reason even if a timeout also had poor coverage", async () => {
+    const { market } = await fakeSession("void").feed.snapshot();
+    expect(plate(market).report).toContain("fresh prices");
+    const result = { ...market.results[0], voidReason: 2 as const };
+    expect(plate({ ...market, results: [result] }).report).toContain("timed out");
+  });
+  it("retires each hint independently and permanently", () => {
+    const seen = dismiss(dismiss(hints, "scale"), "scale");
+    expect(seen).toEqual(["strip", "trade"]);
+    expect(dismiss(seen, "trade")).toEqual(["strip"]);
+    expect(hints).toHaveLength(3);
+  });
+  it("round-trips an account recording without rounding or carrying later checkpoints back", () => {
+    const log = capture({ program: "p", market: "m", bots: [] });
+    const a = sample(25),
+      b = sample(49);
+    log.append({ market: a, slot: 21n }, 0, []);
+    log.append({ market: b, slot: 72n }, 2000);
+    const copy = Array.from(frames(decode(encode(log.data))));
+    expect(copy[0].snapshot.market).toEqual(a);
+    expect(copy[1].snapshot).toEqual({ market: b, slot: 72n });
+    expect(copy[1].ms).toBe(2000);
+    expect(() => decode("<html>")).toThrow();
+  });
+  it("resumes a saved payment after a lost response and never sends it twice", async () => {
+    const session = fakeSession("live");
+    const account = await session.device(true);
+    if (!account) throw Error();
+    const { game, journal, owner } = account;
+    const player = await new JoinGame(game).run(owner);
+    const request = { owner, id: "A", destination: "dest", amount: SHARE, rejoin: true };
+    const send = game.actions.withdraw.bind(game.actions);
+    let sends = 0;
+    game.actions.withdraw = async (...args) => {
+      sends++;
+      await send(...args);
+      throw Error("offline");
+    };
+    await expect(new CashOut(game, journal).run(request)).rejects.toThrow("offline");
+    const saved = await journal.load();
+    if (!saved?.pending) throw Error();
+    expect((await new CashOut(game, journal).run(saved)).stage).toBe("done");
+    expect((await game.store.tradeState(owner)).player.balance).toBe(player.balance - SHARE);
+    expect(sends).toBe(1);
+  });
+});
+
+it("keeps warm-up ticks out of the season measurements", () => {
+  const a = { ...sample(5), phase: "idle" as const, seasonId: 0n, seasonSamples: 0n, filled: 0 };
+  const b = { ...a, meter: sample(6).meter };
+  const view = observe(observe(undefined, a), b);
+  expect(view.points.length).toBe(1);
+  expect(view.changes).toBe(0n);
+  expect(plate(b).real).toBeNull();
+});
+
+it("posts only the owner on join and only the transaction for a relay", async () => {
+  const { post } = await import("./device");
+  const send = vi.spyOn(globalThis, "fetch");
+  try {
+    send.mockResolvedValueOnce(Response.json({ signature: null }));
+    expect(await post("join", { owner: "owner" })).toBeNull();
+    expect(send).toHaveBeenLastCalledWith(
+      "/api/join",
+      expect.objectContaining({ method: "POST", body: '{"owner":"owner"}' }),
+    );
+    send.mockResolvedValueOnce(Response.json({ signature: "signature" }));
+    expect(await post("withdraw", { transaction: "packet" })).toBe("signature");
+    expect(send).toHaveBeenLastCalledWith(
+      "/api/withdraw",
+      expect.objectContaining({ body: '{"transaction":"packet"}' }),
+    );
+    send.mockResolvedValueOnce(
+      Response.json({ error: "limit", retryAfterSeconds: 39 }, { status: 429 }),
+    );
+    await expect(post("join", { owner: "owner" })).rejects.toThrow("39 seconds");
+    send.mockResolvedValueOnce(Response.json({ error: "sponsor" }, { status: 503 }));
+    await expect(post("rejoin", { transaction: "packet" })).rejects.toThrow("sponsor is out");
+  } finally {
+    send.mockRestore();
+  }
+});
+
+it("can open, lock, settle and trade the next practice season", async () => {
+  const session = fakeSession("idle");
+  const device = await session.device(true);
+  if (!device) throw Error();
+  const { game, owner } = device;
+  await new JoinGame(game).run(owner);
+  vi.useFakeTimers();
+  const stop = session.feed.subscribe(
+    () => {},
+    () => {},
+  );
+  try {
+    const buy = await game.actions.buy(owner, "storm", 10n * SHARE, 0n);
+    expect((await session.feed.snapshot()).market.seasonId).toBe(buy.seasonId);
+    vi.advanceTimersByTime(90000);
+    expect(plate((await session.feed.snapshot()).market).phase).toBe("locked");
+    vi.advanceTimersByTime(32000);
+    const report = plate((await session.feed.snapshot()).market);
+    expect(report.result?.bell).toBe(106);
+    vi.advanceTimersByTime(4600);
+    const state = await game.store.tradeState(owner);
+    expect(state.player.storm).toBe(0n);
+    expect(state.player.balance).toBeGreaterThan(990n * SHARE);
+    expect((await game.actions.buy(owner, "calm", SHARE, 0n)).seasonId).toBe(buy.seasonId + 1n);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});

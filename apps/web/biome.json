@@ -1,0 +1,7 @@
+{
+  "root": false,
+  "extends": "//",
+  "files": {
+    "includes": ["**", "!!dist", "!!test-results", "!!playwright-report", "!!public/season.json"]
+  }
+}

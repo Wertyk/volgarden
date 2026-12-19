@@ -1,0 +1,32 @@
+{
+  "name": "@volgarden/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "biome check . && tsc -p tsconfig.json && vitest run && vite build",
+    "test:e2e": "playwright test",
+    "record": "tsx tools/record-season.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/fraunces": "catalog:",
+    "@fontsource/ibm-plex-mono": "catalog:",
+    "@solana/kit": "catalog:",
+    "@volgarden/application": "workspace:*",
+    "@volgarden/domain": "workspace:*",
+    "@volgarden/solana": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "jsdom": "catalog:",
+    "vitest": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "vite": "catalog:"
+  }
+}
