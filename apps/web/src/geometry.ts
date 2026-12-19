@@ -20,6 +20,31 @@ export interface Stage {
   avoid: Box[];
 }
 
+// Keep the card above the crown. Prefer the gap between readings when it
+// contains the plant, otherwise lift the card above any text in its way.
+export function ownerCard(
+  { width, height, avoid }: Pick<Stage, "width" | "height" | "avoid">,
+  box: Box,
+) {
+  const gap = 8;
+  const w = Math.min(300, width - gap * 2);
+  const center = box.x + box.w / 2;
+  const edge = box.y - gap;
+  // Two 44px touch targets plus padding and borders.
+  const nearby = avoid.filter((b) => b.y < edge && b.y + b.h + gap > edge - 100);
+  const start = Math.max(gap, ...nearby.filter((b) => b.x < center).map((b) => b.x + b.w + gap));
+  const end = Math.min(width - gap, ...nearby.filter((b) => b.x >= center).map((b) => b.x - gap));
+  const fits = start <= center && center <= end && end - start >= w;
+  const left = Math.max(
+    fits ? start : gap,
+    Math.min(center - w / 2, (fits ? end : width - gap) - w),
+  );
+  const across = avoid.filter((b) => b.x < left + w && left < b.x + b.w);
+  const base = Math.min(edge, ...across.filter((b) => nearby.includes(b)).map((b) => b.y - gap));
+  const top = Math.max(gap, ...across.filter((b) => b.y < base).map((b) => b.y + b.h + gap));
+  return { left, width: w, bottom: height - base, maxHeight: base - top };
+}
+
 // The longest moon rays reach 2.5 radii. Use the sky beside the welcome
 // or result card, falling back to the space beneath a full-width card.
 export function moonPosition({ width, ground, plot, avoid }: Stage) {

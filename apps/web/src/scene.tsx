@@ -1,8 +1,8 @@
 import type { MarketView, PlayerView } from "@volgarden/domain";
-import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { renderer } from "./drawing";
-import { type Bed, type Box, labelSize, layout, type Stage } from "./geometry";
-import { format, names, type Observation, plants } from "./model";
+import { type Bed, type Box, labelSize, layout, ownerCard, type Stage } from "./geometry";
+import { format, names, type Observation, plants, shortAddress } from "./model";
 import type { Session } from "./session";
 
 export const explorer = (id: string) =>
@@ -133,7 +133,6 @@ export function Scene({
     plot: empty,
     avoid: [],
   });
-  const [chosen, setChosen] = useState("");
   const specimens = m ? plants(m, players, owner) : [];
   const last = tape?.current?.points.at(-1);
   const tip =
@@ -147,7 +146,6 @@ export function Scene({
     tip,
     { first: mode === "first", tag },
   );
-  const selected = beds.find(({ plant }) => plant.id === chosen)?.plant;
   function tag(address: string) {
     const bot = session?.bots.find((b) => b.owner === address);
     return owner === address ? "you" : bot ? `${bot.name} · bot` : `${address.slice(0, 5)}…`;
@@ -188,54 +186,119 @@ export function Scene({
       <Canvas {...{ stage, beds, tape, flash, bolt, proof }} />
       {children}
       {!proof && (
-        <section className="garden" aria-label="Garden of open positions">
-          {beds.map(({ plant, label, box }) => {
-            const text = tag(plant.owner);
-            return (
-              <button
-                key={plant.id}
-                type="button"
-                className={plant.own ? "plant own" : "plant"}
-                style={{
-                  left: label.x,
-                  width: label.w,
-                  height: label.h + box.h,
-                  fontSize: labelSize(stage.width),
-                }}
-                aria-expanded={chosen === plant.id}
-                aria-label={`${text} · ${names[plant.side]} · ${format(plant.value)} DEW`}
-                onPointerEnter={(e) => {
-                  if (e.pointerType === "mouse") setChosen(plant.id);
-                }}
-                onClick={() => setChosen(plant.id)}
-              >
-                <span>
-                  <b>{text}</b>
-                </span>
-              </button>
-            );
-          })}
-          {more > 0 && <span className="more">+{more} more</span>}
-          {scanFailed && <span className="gardenNote">Position scan delayed</span>}
-          {selected && (
-            <aside className="specimen">
-              <button type="button" aria-label="Close plant details" onClick={() => setChosen("")}>
-                ×
-              </button>
-              <b>
-                {tag(selected.owner)} · {names[selected.side]}
-              </b>
-              <span>
-                {format(selected.shares)}&nbsp;shares · {format(selected.value)}&nbsp;DEW
-              </span>
-              <span>{selected.owner}</span>
-              <a href={explorer(selected.owner)} target="_blank" rel="noreferrer">
-                View owner ↗
-              </a>
-            </aside>
-          )}
-        </section>
+        <Garden
+          key={`${m?.seasonId}-${m?.phase === "idle"}`}
+          {...{ beds, more, stage, tag, scanFailed }}
+        />
       )}
     </div>
+  );
+}
+
+function Garden({
+  beds,
+  more,
+  stage,
+  tag,
+  scanFailed,
+}: {
+  beds: Bed[];
+  more: number;
+  stage: Stage;
+  tag: (address: string) => string;
+  scanFailed?: boolean;
+}) {
+  const [chosen, setChosen] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const active = beds.find(({ plant }) => plant.id === chosen)?.plant.id;
+
+  function close() {
+    trigger.current?.focus({ preventScroll: true });
+    setChosen("");
+  }
+
+  useLayoutEffect(() => {
+    if (!active) {
+      setChosen("");
+      return;
+    }
+    card.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    function outside(event: MouseEvent) {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !trigger.current?.contains(target) &&
+        !card.current?.contains(target)
+      )
+        setChosen("");
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") close();
+    }
+    document.addEventListener("click", outside, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [active]);
+
+  return (
+    <section className="garden" aria-label="Garden of open positions">
+      {beds.map(({ plant, label, box }) => {
+        const text = tag(plant.owner);
+        const expanded = chosen === plant.id;
+        return (
+          <Fragment key={plant.id}>
+            <button
+              ref={expanded ? trigger : null}
+              type="button"
+              className={plant.own ? "plant own" : "plant"}
+              style={{
+                left: label.x,
+                width: label.w,
+                height: label.h + box.h,
+                fontSize: labelSize(stage.width),
+              }}
+              aria-expanded={expanded}
+              aria-controls={expanded ? "plant-details" : undefined}
+              aria-label={`${text} · ${names[plant.side]} · ${format(plant.value)} DEW`}
+              onClick={() => setChosen(expanded ? "" : plant.id)}
+            >
+              <span>
+                <b>{text}</b>
+              </span>
+            </button>
+            {expanded && (
+              <aside
+                ref={card}
+                id="plant-details"
+                className="specimen"
+                style={ownerCard(stage, box)}
+              >
+                <button type="button" aria-label="Close plant details" onClick={close}>
+                  ×
+                </button>
+                <b>
+                  {text} · {names[plant.side]}
+                </b>
+                <span>
+                  {format(plant.shares)}&nbsp;shares · {format(plant.value)}&nbsp;DEW
+                </span>
+                <div>
+                  <span title={plant.owner}>{shortAddress(plant.owner)}</span>
+                  <a href={explorer(plant.owner)} target="_blank" rel="noreferrer">
+                    View owner ↗
+                  </a>
+                </div>
+              </aside>
+            )}
+          </Fragment>
+        );
+      })}
+      {more > 0 && <span className="more">+{more} more</span>}
+      {scanFailed && <span className="gardenNote">Position scan delayed</span>}
+    </section>
   );
 }

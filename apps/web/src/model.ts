@@ -35,6 +35,9 @@ export function dismiss(active: readonly Hint[], used: Hint) {
 
 export const sides = ["calm", "storm"] as const;
 export const names = { storm: "Storm", calm: "Calm" };
+export function shortAddress(address: string) {
+  return `${address.slice(0, 4)}…${address.slice(-3)}`;
+}
 export function format(value: bigint, digits = 2) {
   const magnitude = value < 0n ? -value : value;
   const fraction = (magnitude % SHARE).toString().padStart(6, "0").slice(0, digits);

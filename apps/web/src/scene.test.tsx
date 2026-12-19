@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { SHARE } from "@volgarden/domain";
 import { afterEach, expect, it, vi } from "vitest";
 import { fakeSession, sample } from "./fake";
-import { type Box, layout, moonPosition } from "./geometry";
+import { type Box, layout, moonPosition, ownerCard } from "./geometry";
 import { useStrike } from "./instruments";
 import { App } from "./main";
 import { emptyPlayer, plants, sides } from "./model";
+import { Scene } from "./scene";
 
 afterEach(() => {
   cleanup();
@@ -66,10 +67,67 @@ for (const width of [360, 390, 768, 1440, 1920]) {
         }
         expect(label.w).toBeGreaterThanOrEqual(44);
         expect(beds.filter((b) => overlaps(b.label, label))).toHaveLength(1);
+        const height = ground + label.h;
+        const { left, bottom, width: w, maxHeight } = ownerCard({ width, height, avoid }, box);
+        const details = { x: left, y: height - bottom - maxHeight, w, h: maxHeight };
+        expect(w).toBeLessThanOrEqual(340);
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(left + w).toBeLessThanOrEqual(width);
+        expect(box.x + box.w / 2).toBeGreaterThanOrEqual(left);
+        expect(box.x + box.w / 2).toBeLessThanOrEqual(left + w);
+        expect(details.y).toBeGreaterThanOrEqual(0);
+        expect(maxHeight).toBeGreaterThanOrEqual(94);
+        expect(height - bottom).toBeLessThanOrEqual(box.y);
+        expect(avoid.some((a) => overlaps(a, details))).toBe(false);
       }
     }
   });
 }
+it("keeps plant details opt-in and scoped to the current season", () => {
+  const owner = "Dc7M11111111111111111111111111111111111112RJ";
+  const garden = (seasonId: bigint, settled = false) => (
+    <Scene
+      mode={settled ? "result" : "trade"}
+      m={{ ...sample(500), seasonId, phase: settled ? "idle" : "live" }}
+      players={[{ ...emptyPlayer(owner), seasonId, storm: SHARE, calm: SHARE }]}
+    />
+  );
+  const { rerender } = render(garden(1n));
+  const calm = screen.getByRole("button", { name: /Calm/ });
+  const storm = screen.getByRole("button", { name: /Storm/ });
+  const details = () => screen.queryByRole("complementary");
+  fireEvent.pointerEnter(calm, { pointerType: "mouse" });
+  calm.focus();
+  expect(details()).toBeNull();
+  fireEvent.click(calm);
+  expect(details()?.textContent).toContain("Dc7M…2RJ");
+  expect(details()?.textContent).not.toContain(owner);
+  expect(screen.getByRole("link", { name: /View owner/ }).getAttribute("href")).toContain(owner);
+  fireEvent.click(screen.getByText("Dc7M…2RJ"));
+  expect(calm.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(calm);
+  expect(details()).toBeNull();
+  fireEvent.click(calm);
+  fireEvent.click(storm);
+  fireEvent.pointerEnter(calm, { pointerType: "mouse" });
+  expect(details()?.textContent).toContain("Storm");
+  expect(calm.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(details()).toBeNull();
+  fireEvent.click(storm);
+  fireEvent.click(document.body);
+  expect(details()).toBeNull();
+  fireEvent.click(storm);
+  rerender(garden(1n));
+  expect(details()).toBeTruthy();
+  rerender(garden(2n));
+  expect(details()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Storm/ }));
+  expect(details()).toBeTruthy();
+  rerender(garden(2n, true));
+  expect(details()).toBeNull();
+});
+
 it.each([true, false])("witnesses one callback per season, reduced motion %s", async (reduced) => {
   const m = sample(1199);
   const result = (await fakeSession("result").feed.snapshot()).market;

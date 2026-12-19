@@ -10,6 +10,7 @@ import {
   holding,
   names,
   plate,
+  shortAddress,
   sides,
   signed,
 } from "./model";
@@ -235,7 +236,7 @@ function CashDetails({ cash, sent }: { cash: WithdrawalState; sent: boolean }) {
         aria-label={destination}
         title={destination}
       >
-        {destination.slice(0, 4)}…{destination.slice(-3)}
+        {shortAddress(destination)}
       </a>
     </>
   );

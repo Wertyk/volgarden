@@ -386,21 +386,26 @@ button.primary:disabled,
 .specimen {
   z-index: 3;
   position: absolute;
-  bottom: 44px;
-  left: 50%;
-  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
   border: 1px solid;
-  padding: 12px;
-  max-width: calc(100% - 24px);
-  width: 480px;
+  padding: 4px 8px 0 12px;
+  font-size: 13px;
+  overflow: auto;
   overflow-wrap: anywhere;
 }
-.specimen span {
-  display: block;
-  margin-top: 8px;
+.specimen div {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
 }
 .specimen button {
-  float: right;
+  grid-area: 1 / 2 / 3;
+  border: 0;
+  padding: 0;
   font-size: 24px;
 }
 .readings {

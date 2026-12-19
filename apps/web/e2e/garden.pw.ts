@@ -6,7 +6,33 @@ async function play(page: Page) {
   await button.click();
 }
 
-test("play, inspect a position, sell, withdraw and return", async ({ page }) => {
+async function checkOwnerCard(page: Page) {
+  const card = page.locator(".specimen");
+  await expect(card).toBeInViewport({ ratio: 1 });
+  const bounds = await card.evaluate((el) => {
+    const plant = document.querySelector('.plant[aria-expanded="true"]');
+    if (!plant) throw Error("Missing selected plant");
+    const anchor = plant.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const center = anchor.left + anchor.width / 2;
+    const covered = [...document.querySelectorAll(".reading,.result,.ruler")].filter((node) => {
+      const r = node.getBoundingClientRect();
+      return box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top;
+    });
+    return {
+      width: box.width,
+      above: box.bottom <= anchor.top && box.left <= center && center <= box.right,
+      covered: covered.map((node) => node.className),
+      clipped: el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth,
+    };
+  });
+  expect(bounds.width).toBeLessThanOrEqual(340);
+  expect(bounds.above).toBe(true);
+  expect(bounds.covered).toEqual([]);
+  expect(bounds.clipped).toBe(false);
+}
+
+test("play, inspect a position, sell, withdraw and return", async ({ page, hasTouch }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/?fake=live");
@@ -15,8 +41,30 @@ test("play, inspect a position, sell, withdraw and return", async ({ page }) => 
   await expect(page.locator(".balance")).toHaveText("1,000.00 DEW");
   await page.getByRole("button", { name: "50", exact: true }).click();
   await page.getByRole("button", { name: /It will shake/ }).click();
-  await page.getByRole("button", { name: /you · Storm/ }).click();
+  const plant = page.getByRole("button", { name: /you · Storm/ });
+  const card = page.locator(".specimen");
+  if (!hasTouch) {
+    const bot = page.locator(".plant:not(.own)").first();
+    const label = bot.locator("b");
+    const color = await label.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await bot.hover();
+    await expect(label).not.toHaveCSS("background-color", color);
+    await expect(card).toHaveCount(0);
+  }
+  const activate = () => (hasTouch ? plant.tap() : plant.click());
+  await activate();
   await expect(page.getByText(/View owner/)).toBeVisible();
+  await expect(card).toContainText("prac…yer");
+  await checkOwnerCard(page);
+  await activate();
+  await expect(card).toHaveCount(0);
+  await plant.press("Enter");
+  await checkOwnerCard(page);
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await activate();
+  await page.locator(".ruler").click();
+  await expect(card).toHaveCount(0);
   await page.getByRole("button", { name: /Sell/ }).first().click();
   await expect(page.getByText(/Sold/)).toBeVisible();
   await page.getByRole("button", { name: "Take your DEW home" }).click();
@@ -32,6 +80,19 @@ test("play, inspect a position, sell, withdraw and return", async ({ page }) => 
     page.viewportSize()?.width ?? 0,
   );
   expect(errors).toEqual([]);
+});
+
+test("the outer plants keep owner details clear of the result", async ({ page }) => {
+  await page.goto("/?fake=result");
+  await play(page);
+  await expect(page.locator(".scene .result")).toBeVisible();
+  const plants = page.locator(".plant");
+  for (const plant of [plants.first(), plants.last()]) {
+    await plant.locator("b").click();
+    await checkOwnerCard(page);
+    await page.getByRole("button", { name: "Close plant details" }).click();
+    await expect(page.locator(".specimen")).toHaveCount(0);
+  }
 });
 
 test("M3-16 archives the old device and shares one replacement across tabs", async ({ page }) => {
