@@ -171,7 +171,8 @@ export class Sponsor {
   async capacity(client: string) {
     if (this.busy >= this.limits.concurrency) return false;
     try {
-      await this.funded("withdraw", client, costs.create);
+      await this.funded("withdraw", client, costs.create + costs.rejoin);
+      this.check("rejoin", client);
       return true;
     } catch (error) {
       if (error instanceof LowSponsorBalance || error instanceof Limited) return false;

@@ -1,10 +1,10 @@
-import { hasPosition, type MarketView, type PlayerView, SEASON_SECONDS } from "@volgarden/domain";
+import { hasPosition, type MarketView, type PlayerView, positionValue } from "@volgarden/domain";
 import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { renderer } from "./drawing";
 import { type GardenView, gardenMotion, win } from "./garden";
 import { type Bed, type Box, labelSize, layout, ownerCard, type Stage } from "./geometry";
 import { format, names, type Observation, plants, shortAddress } from "./model";
-import type { Session } from "./session";
+import { ownerLabel, type Session } from "./session";
 
 export const explorer = (id: string) =>
   `https://explorer.solana.com/address/${encodeURIComponent(id)}?cluster=devnet`;
@@ -150,29 +150,35 @@ function Canvas({
   return <canvas ref={ref} />;
 }
 
-// Settlement closes trading. Keep the last open positions even when a
-// harvest reaches the player account ahead of the market subscription.
-// Late reads on a page opened at settlement can still fill missing entries.
+// The feed and account only supply post-close observations in idle. A
+// subsequent empty account must reconcile with the payout to keep its plant.
 function useGardenPlayers(m: MarketView | undefined, players: PlayerView[]) {
   const [retained, setRetained] = useState<PlayerView[]>([]);
   const season = m?.seasonId;
-  const settled = m?.phase === "idle";
-  const closed =
-    settled || m?.phase === "drawing" || (m && m.lastAt >= m.openedAt + SEASON_SECONDS);
-  useLayoutEffect(() => {
-    const rows = new Map<string, PlayerView>();
-    if (closed) {
-      for (const row of retained) if (row.seasonId === season) rows.set(row.owner, row);
-    }
+  const result = m?.results.find((r) => r.seasonId === season);
+  const rows = new Map<string, PlayerView>();
+  if (result) {
+    for (const row of retained) if (row.seasonId === season) rows.set(row.owner, row);
     for (const row of players) {
-      if (row.seasonId !== season || !hasPosition(row)) continue;
-      if (!settled || !rows.has(row.owner)) rows.set(row.owner, row);
+      if (row.seasonId !== season) continue;
+      if (hasPosition(row)) rows.set(row.owner, row);
+      else {
+        const prior = rows.get(row.owner);
+        if (
+          prior &&
+          (prior.invested !== row.invested ||
+            prior.proceeds + positionValue(prior, result.stormPpm) !== row.proceeds)
+        )
+          rows.delete(row.owner);
+      }
     }
-    const next = [...rows.values()];
+  }
+  const next = [...rows.values()];
+  useLayoutEffect(() => {
     if (next.length !== retained.length || next.some((row, i) => row !== retained[i]))
       setRetained(next);
-  }, [players, season, closed, settled, retained]);
-  return settled ? retained : players;
+  }, [next, retained]);
+  return result ? next : players;
 }
 
 export function Scene({
@@ -238,8 +244,7 @@ export function Scene({
     { first: mode === "first", tag },
   );
   function tag(address: string) {
-    const bot = session?.bots.find((b) => b.owner === address);
-    return owner === address ? "you" : bot ? `${bot.name} · bot` : `${address.slice(0, 5)}…`;
+    return ownerLabel(session, address, owner, 5);
   }
   // Size the drawing from the same boxes as the live HTML. Observe the text
   // too: a late font or an extra line on the result can change the safe area.
@@ -291,6 +296,7 @@ export function Scene({
       {!proof && (
         <Garden
           key={`${m?.seasonId}-${m?.phase === "idle"}`}
+          settled={!!result}
           {...{ beds, more, stage, tag, scanFailed }}
         />
       )}
@@ -299,12 +305,14 @@ export function Scene({
 }
 
 function Garden({
+  settled,
   beds,
   more,
   stage,
   tag,
   scanFailed,
 }: {
+  settled: boolean;
   beds: Bed[];
   more: number;
   stage: Stage;
@@ -348,7 +356,10 @@ function Garden({
   }, [active]);
 
   return (
-    <section className="garden" aria-label="Garden of open positions">
+    <section
+      className="garden"
+      aria-label={settled ? "Positions at settlement" : "Garden of open positions"}
+    >
       {beds.map(({ plant, label, box }) => {
         const text = tag(plant.owner);
         const expanded = chosen === plant.id;

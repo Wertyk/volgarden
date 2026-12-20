@@ -1,5 +1,6 @@
 import { ChainTime, type MarketFeed, type Snapshot } from "@volgarden/application";
 import type { MarketView, PlayerView } from "@volgarden/domain";
+import { tradingEnded } from "./model";
 import type { Label, Session } from "./session";
 
 type Checkpoint = MarketView["checkpoints"][number];
@@ -22,6 +23,7 @@ export function capture(label: RecordingLabel) {
     market: label.market,
     feedAddress: label.feedAddress,
     bots: label.bots,
+    botsReady: label.botsReady,
     entries: [],
   };
   let previous: readonly Checkpoint[] = [];
@@ -52,6 +54,10 @@ export function botEvents(label: Label) {
     const events = (pending + chunk).split(/\r?\n\r?\n/);
     pending = events.pop() ?? "";
     for (const event of events) {
+      if (/^event: botsReady\r?\ndata: (true|false)$/.test(event)) {
+        label.botsReady = event.endsWith("true");
+        continue;
+      }
       const match = /^event: bots\r?\ndata: (.+)$/.exec(event);
       if (!match) continue;
       for (const { owner, name } of JSON.parse(match[1])) {
@@ -124,6 +130,7 @@ export function recordSeason(label: RecordingLabel, existing?: Recording, warn =
     if (market.phase === "drawing") drew = true;
     if (market.phase !== "idle") return;
     const { data } = log;
+    data.botsReady = label.botsReady;
     log = undefined;
     if (!drew || !results.length || results[0].void) skip("missing draw or valid settlement");
     else if (best && (missed > best.missed || gap > best.gap))
@@ -155,8 +162,13 @@ export function decode(raw: string): Recording {
 export function* frames(log: Recording) {
   const checkpoints: Checkpoint[] = [];
   let positions: PlayerView[] = [];
+  let afterClose = false;
   for (const entry of log.entries) {
     for (const [i, cp] of entry.patches) checkpoints[i] = cp;
+    if (!afterClose && tradingEnded(entry.market)) {
+      positions = [];
+      afterClose = true;
+    }
     positions = entry.positions ?? positions;
     yield {
       ms: entry.ms,
@@ -203,6 +215,7 @@ export function replay(log: Recording): Session {
     market: log.market,
     feedAddress: log.feedAddress,
     bots: log.bots,
+    botsReady: log.botsReady,
     mode: "recorded",
     time: new ChainTime(),
     clock: {

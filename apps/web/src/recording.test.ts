@@ -6,6 +6,7 @@ import { drawingSecond } from "./drawing";
 import { fakeSession, sample } from "./fake";
 import {
   botEvents,
+  capture,
   decode,
   encode,
   frames,
@@ -164,4 +165,25 @@ it("allows a 1 Mbit/s recording download even without compression", async () => 
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+it("FINAL-06 never promotes the last trading scan to settlement on replay", async () => {
+  const session = fakeSession("live");
+  const recording = capture(session);
+  recording.append({ market: sample(890), slot: 1n }, 0, await session.positions());
+  recording.append(await fakeSession("result").feed.snapshot(), 34000);
+  expect([...frames(recording.data)].at(-1)?.positions).toEqual([]);
+});
+
+it("FINAL-15 carries incomplete classification into a recording until the roster arrives", () => {
+  const label = { market: "m", program: "p", bots: [], botsReady: false };
+  const push = botEvents(label);
+  const log = capture(label);
+  log.append({ market: sample(0), slot: 1n }, 0);
+  expect(replay(log.data).botsReady).toBe(false);
+  push(
+    'event: bots\ndata: [{"name":"Contrarian","owner":"b"}]\n\nevent: botsReady\ndata: true\n\n',
+  );
+  expect(label.botsReady).toBe(true);
+  expect(label.bots).toEqual([{ name: "Contrarian", owner: "b" }]);
 });

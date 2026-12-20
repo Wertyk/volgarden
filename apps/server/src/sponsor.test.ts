@@ -217,6 +217,7 @@ it("retains an ambiguous relay reservation across restart until expiry, with sep
   expect(await restart().capacity("two")).toBe(false);
   await expect(s.relay("two", send("b"))).rejects.toThrow("sponsor");
   chain.status.mockResolvedValue("expired");
+  chain.balance.mockResolvedValue(12_000_050n);
   expect(await restart().capacity("two")).toBe(true);
   chain.balance.mockResolvedValue(50_050n);
   await expect(s.relay("one", send("ata", true))).rejects.toThrow("sponsor");
@@ -243,4 +244,28 @@ it("maintains separate address, hourly and daily windows for withdrawals and ret
   expect(await s.capacity("new")).toBe(false);
   advance(20 * hour);
   expect(await s.capacity("new")).toBe(true);
+});
+
+it("FINAL-05 budgets account creation and return together above the floor", async () => {
+  const { chain } = fake();
+  const s = new Sponsor(new DatabaseSync(":memory:"), chain, {
+    ip: 1,
+    hour: 2,
+    day: 3,
+    concurrency: 2,
+    floor: 50_000_000n,
+  });
+  chain.balance.mockResolvedValue(55_000_000n);
+  expect(await s.capacity("one")).toBe(false);
+  chain.balance.mockResolvedValue(61_999_999n);
+  expect(await s.capacity("one")).toBe(false);
+  chain.balance.mockResolvedValue(62_000_000n);
+  expect(await s.capacity("one")).toBe(true);
+});
+
+it("FINAL-05 declines exit when only the return quota is exhausted", async () => {
+  const { s, restart } = fake();
+  for (let i = 0; i < 20; i++) await s.relay("one", send(`back${i}`), "rejoin");
+  expect(await restart().capacity("one")).toBe(false);
+  expect(await s.capacity("two")).toBe(true);
 });

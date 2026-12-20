@@ -7,7 +7,7 @@ import {
   type MarketView,
   max,
   min,
-  openingMeter,
+  openingRate,
   type PlayerView,
   PPM,
   payoutPpm,
@@ -25,6 +25,7 @@ import {
   sigmaBps,
   stormPricePpm,
   strike,
+  TRADE_SECONDS,
 } from "@volgarden/domain";
 
 export const hints = ["strip", "scale", "trade"] as const;
@@ -117,13 +118,18 @@ export function voidPending(m: MarketView) {
   return m.phase !== "idle" && (missingCoverage(m) || m.lastAt >= settlementDeadline(m));
 }
 
+// Only the observed chain clock can certify a post-trading position.
+export function tradingEnded(m: Pick<MarketView, "phase" | "lastAt" | "openedAt">) {
+  return m.phase !== "live" || m.lastAt >= m.openedAt + TRADE_SECONDS;
+}
+
 export function plate(m: MarketView, now = m.lastAt) {
   const { phase, secondsLeft } = phaseAt(m, now);
   const result = m.results.find((r) => r.seasonId === m.seasonId);
   const elapsed = min(SEASON_SECONDS, max(1n, m.lastAt - m.openedAt + 1n));
   const idle = m.phase === "idle";
-  const k =
-    result?.strike ?? (idle ? strike(openingMeter(m, now).rate, m.config.strikeMulPpm) : m.strike);
+  const ticketStrike = idle ? strike(openingRate(m, now), m.config.strikeMulPpm) : m.strike;
+  const k = result?.strike ?? ticketStrike;
   const rate = result && !result.void ? result.rate : realisedRate(m, elapsed);
   const measured = !!m.seasonSamples && (!idle || !!result);
   const real = measured ? sigmaBps(rate) : null;
@@ -181,6 +187,7 @@ export function plate(m: MarketView, now = m.lastAt) {
     real,
     expected,
     line,
+    ticketLine: sigmaBps(ticketStrike),
     ratio,
     projected,
     canTrade: phase === "trading" || phase === "idle",
@@ -195,7 +202,7 @@ export function card(
   now = m.lastAt,
 ) {
   const model = plate(m, now);
-  const q = stormPricePpm(m);
+  const q = m.phase === "idle" ? PPM / 2n : stormPricePpm(m);
   const price = side === "storm" ? q : PPM - q;
   const label = displayedPair(q)[side];
   const quote = quoteBuy(m, player ?? emptyPlayer(""), now, side, amount);
@@ -228,11 +235,31 @@ export function holding(m: MarketView, player: PlayerView, now = m.lastAt) {
       quote: quoteSell(m, player, now, side, player[side]),
     }));
   const fixed = !result && player.seasonId === m.seasonId && voidPending(m);
-  const pool = !result && !fixed && sells.some(({ quote }) => !quote.ok);
-  const value =
-    result || fixed || pool
-      ? positionValue(player, result?.stormPpm ?? (fixed ? PPM / 2n : m))
-      : sells.reduce((sum, { quote }) => sum + (quote.ok ? quote.out : 0n), 0n);
+  // Buttons quote the first sale. For the total, liquidate in display order
+  // (Calm first), trying the reverse order if a small leg cannot sell first.
+  function liquidation() {
+    for (const { side, quote } of sells) {
+      if (!quote.ok) continue;
+      if (sells.length === 1) return quote.out;
+      const other = side === "calm" ? "storm" : "calm";
+      const second = quoteSell(
+        { ...m, ...quote, treasury: m.treasury + quote.fee },
+        {
+          ...player,
+          [side]: 0n,
+          balance: player.balance + quote.out,
+          proceeds: player.proceeds + quote.out,
+        },
+        now,
+        other,
+        player[other],
+      );
+      if (second.ok) return quote.out + second.out;
+    }
+  }
+  const proceeds = result || fixed ? undefined : liquidation();
+  const pool = !result && !fixed && proceeds === undefined;
+  const value = proceeds ?? positionValue(player, result?.stormPpm ?? (fixed ? PPM / 2n : m));
   return { value, profit: seasonProfit(player, value), sells, settled: !!result, pool, fixed };
 }
 

@@ -9,14 +9,16 @@ export class Live {
   constructor(
     private count: (n: number) => void,
     readonly bots: () => { name: string; owner: string }[],
+    readonly botsReady = () => true,
   ) {}
   private emit(event: string, data: unknown, target?: Client) {
     const frame = encode.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     if (target) target.write(frame);
     else for (const client of this.clients) client.write(frame);
   }
-  changed() {
-    this.emit("bots", this.bots());
+  changed(target?: Client) {
+    this.emit("bots", this.bots(), target);
+    this.emit("botsReady", this.botsReady(), target);
   }
   private update() {
     this.count(this.clients.size);
@@ -54,7 +56,7 @@ export class Live {
         signal.addEventListener("abort", client.close, { once: true });
         this.clients.add(client);
         this.update();
-        this.emit("bots", this.bots(), client);
+        this.changed(client);
         this.timer ??= setInterval(() => this.emit("heartbeat", Date.now()), 15000);
       },
       cancel: () => cancel(),

@@ -39,11 +39,20 @@ export interface Pending {
 }
 export type BeforeSend = (tx: Pending) => Promise<void>;
 export type TxStatus = "pending" | "confirmed" | "failed" | "expired";
+// Trade preparation and signing are asynchronous. Run this guard immediately
+// before signing and again as the last check before broadcast.
+export type TradeGuard = () => Promise<void>;
 export interface GameActions {
   join(owner: string): Promise<void>;
   rejoin(owner: string): Promise<void>;
-  buy(owner: string, side: Side, amount: bigint, minOut: bigint): Promise<Fill>;
-  sell(owner: string, side: Side, shares: bigint, minOut: bigint): Promise<Fill>;
+  buy(owner: string, side: Side, amount: bigint, minOut: bigint, check?: TradeGuard): Promise<Fill>;
+  sell(
+    owner: string,
+    side: Side,
+    shares: bigint,
+    minOut: bigint,
+    check?: TradeGuard,
+  ): Promise<Fill>;
   harvest(owner: string): Promise<void>;
   ringBell(): Promise<void>;
   voidSeason(): Promise<void>;

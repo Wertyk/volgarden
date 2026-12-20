@@ -96,8 +96,10 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export function fakeSession(mode: string): Session {
   if (mode === "unavailable") throw new Notice("Devnet unavailable");
-  let demo = ["storm-win", "calm-win", "both-win", "loss"].includes(mode);
-  const reading = ["storm", "bell", "main", "first", "storm-win", "both-win"].includes(mode)
+  let demo = ["storm-win", "calm-win", "both-win", "loss", "sold"].includes(mode);
+  const auditPool = mode === "dual" || mode === "sold";
+  let suspended = 0;
+  const reading = ["storm", "bell", "main", "first", "storm-win", "both-win", "sold"].includes(mode)
     ? makeSamples(2.7)
     : mode === "still" || demo
       ? makeSamples(0.22)
@@ -131,13 +133,20 @@ export function fakeSession(mode: string): Session {
   const saved = restore(`practice:cash:${player.owner}`);
   if (saved) journals.set(player.owner, saved);
   const saveAccount = () => persist("practice:account", { where, player });
-  let pool: Partial<MarketView> = {};
+  let pool: Partial<MarketView> = auditPool
+    ? {
+        stormReserve: 1000n * SHARE,
+        calmReserve: 1000n * SHARE,
+        collateral: 1000n * SHARE,
+      }
+    : {};
   if (mode === "bell" || mode === "main" || demo) {
     // Arrive just before the close with a position bought earlier in the season.
-    index = mode === "main" ? 620 : 1180;
+    index = mode === "main" ? 620 : mode === "sold" ? 865 : 1180;
     season = mode === "bell" ? 4n : 34n;
     where = "rollup";
     const earlier = { ...reading(577), seasonId: season };
+    if (auditPool) earlier.config = { ...defaultConfig, feePpm: 20000n };
     const sides =
       mode === "both-win"
         ? (["storm", "calm"] as const)
@@ -145,7 +154,7 @@ export function fakeSession(mode: string): Session {
           ? (["calm"] as const)
           : (["storm"] as const);
     for (const side of sides) {
-      const amount = (demo && !player.invested ? 450n : 50n) * SHARE;
+      const amount = (mode === "sold" ? 250n : demo && !player.invested ? 450n : 50n) * SHARE;
       const buy = quoteBuy({ ...earlier, ...pool }, player, earlier.lastAt, side, amount);
       if (!buy.ok) throw Error(buy.error);
       const { stormReserve, calmReserve, collateral } = buy;
@@ -183,6 +192,8 @@ export function fakeSession(mode: string): Session {
   }
   const market = (): MarketView => {
     const m = { ...reading(Math.min(index, 1200)), ...pool, seasonId: season };
+    if (auditPool) m.config = { ...defaultConfig, feePpm: 20000n };
+    if (mode === "result") m.meter = { ...m.meter, rate: 1724377935n };
     m.openPositions = garden.length + Number(hasPosition(player));
     if (mode === "paused") {
       m.lastAt += 3n + backgroundTicks / 10n;
@@ -230,7 +241,13 @@ export function fakeSession(mode: string): Session {
         stormReserve: 0n,
         calmReserve: 0n,
         results: [
-          { ...result, voidReason, seasonId: season, strike: k, openPositions: m.openPositions },
+          {
+            ...result,
+            voidReason,
+            seasonId: season,
+            strike: m.strike,
+            openPositions: m.openPositions,
+          },
         ],
       };
     }
@@ -278,10 +295,19 @@ export function fakeSession(mode: string): Session {
       const timer = setInterval(() => {
         if (!["warm", "idle", "result", "void", "drawing", "paused"].includes(mode)) {
           index++;
+          if (mode === "recovering" && index === 607) {
+            session.bots = bots;
+            session.botsReady = true;
+          }
+          if (mode === "sold" && index === 890) {
+            // Another tab sells at second 89. This tab next sees the callback.
+            void actions.sell(player.owner, "storm", player.storm, 0n);
+            index = 1225;
+          }
           if (index > 1200) backgroundTicks++;
           if (demo && index === 1260) collect();
           if (index >= (demo ? 1380 : mode === "bell" ? 1325 : 1260)) openSeason(season + 1n);
-          if (index % 40 === 0 && index < 900) {
+          if (!auditPool && index % 40 === 0 && index < 900) {
             const b = garden[(index / 40) % garden.length];
             b[b.storm ? "storm" : "calm"] += 6n * SHARE;
             pool.calmReserve = market().calmReserve + 3n * SHARE;
@@ -306,7 +332,12 @@ export function fakeSession(mode: string): Session {
   };
   const trade =
     (buy: boolean): GameActions["buy"] =>
-    async (_, side, amount, minOut) => {
+    async (_, side, amount, minOut, check) => {
+      if (mode === "expired") {
+        suspended += 34000;
+        await check?.();
+      }
+      if (mode === "late-fill") openSeason(season + 1n);
       if (mode === "refused") {
         // A bot trades first. The same quote check as in a normal trade
         // decides whether the player's submitted minimum still holds.
@@ -328,7 +359,7 @@ export function fakeSession(mode: string): Session {
       const { seasonId, out, fee, stormReserve, calmReserve, collateral } = q;
       if (m.phase === "idle") openSeason(seasonId);
       if (player.seasonId !== seasonId) player = { ...player, invested: 0n, proceeds: 0n };
-      pool = { stormReserve, calmReserve, collateral };
+      pool = { stormReserve, calmReserve, collateral, strike: q.strike };
       player = {
         ...player,
         seasonId,
@@ -351,6 +382,10 @@ export function fakeSession(mode: string): Session {
       saveAccount();
     },
     async rejoin() {
+      if (mode === "return-failed") {
+        mode = "live";
+        throw new GameError("sponsor", "The sponsor is out of SOL. Try again later.");
+      }
       if (storage) await sleep(1500);
       where = "rollup";
       saveAccount();
@@ -380,8 +415,12 @@ export function fakeSession(mode: string): Session {
     async repairCrank() {},
     async tickFallback() {},
   };
-  const game = { store, actions, clock: { nowMs: () => Number(market().lastAt) * 1000, sleep } };
-  return {
+  const game = {
+    store,
+    actions,
+    clock: { nowMs: () => Number(market().lastAt) * 1000 + suspended, sleep },
+  };
+  const session: Session = {
     time: new ChainTime(),
     clock: game.clock,
     mode: mode === "recorded" ? "recorded" : "practice",
@@ -389,7 +428,8 @@ export function fakeSession(mode: string): Session {
     feed,
     program: "practice",
     market: "practice",
-    bots,
+    botsReady: mode !== "recovering",
+    bots: mode === "recovering" ? [] : bots,
     positions: store.openPositions,
     ranks: new Leaderboard(store, new Set(bots.map((b) => b.owner))),
     device: async (create) => {
@@ -415,4 +455,5 @@ export function fakeSession(mode: string): Session {
     },
     close() {},
   };
+  return session;
 }

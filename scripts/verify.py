@@ -34,10 +34,14 @@ import zlib
 PROGRAM = "F5J65tGUThpX7szCtzoMovezq3rewatkMQmZy3pBDRxa"
 # The program's ["identity"] PDA is passed to ring_bell, but never to the crank.
 BELL_IDENTITY = "GxYi77nbcxe1jgiiy89jcQjS2VPs6RCqYLJGdoQYWc5Z"
+# OnBell's scoped vrf_program_identity from the program IDL.
+CALLBACK_IDENTITY = "Gc5EMYPcPXhd2dP2zHY5w9yqAUqjtkj5DP66NxwbCVwE"
 DEFAULT_MARKET = "CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt"
 DEFAULT_RPC = "https://devnet-eu.magicblock.app"
-TRUST = ["Rollup transaction history and account state", "Oracle prices and publication times",
-         "The program’s VRF signature check", "The background rate at opening"]
+TRUST = ["Rollup transaction history and account state",
+         "Replays recorded oracle prices and publication times without fetching them from the oracle",
+         "The program’s VRF signature check",
+         "Opening event’s background rate, pool deposit, fee, memory (rate window) and strike factor"]
 PPM = 1_000_000
 BATCH = 25
 SLOTS_PER_SECOND = 100
@@ -250,7 +254,7 @@ INVOKE = re.compile(r"Program (\w+) invoke \[(\d+)\]")
 END = re.compile(r"Program (\w+) (success|failed: .*)")
 
 
-def read_logs(lines, instructions=None):
+def read_logs(lines, instructions=None, writable=None):
     """Match the active frame, including a VolGarden callback inside the VRF program."""
     stack, events = [], []
     cursor = 0
@@ -271,8 +275,10 @@ def read_logs(lines, instructions=None):
             equal("program return", match[1], program)
             if match[2] == "success":
                 if ix is not None:
-                    check_instruction(*ix, local)
+                    check_instruction(*ix, local, writable=writable)
                 events.extend(local)
+            elif not stack and instructions is not None:
+                raise Failure("failed invocation in successful transaction")
         elif line.startswith("Program data: ") and stack and stack[-1][0] == PROGRAM:
             stack[-1][2].append(decode(line[14:]))
         elif line.startswith("Log truncated"):
@@ -288,10 +294,10 @@ def read_logs(lines, instructions=None):
 # Tick can be stale and an already settled callback can be a no-op.
 INSTRUCTIONS = {discriminator("global:" + name): name for name in (
     "tick", "tick_fallback", "buy", "sell", "on_bell", "ring_bell",
-    "void_season", "harvest", "exit")}
+    "void_season", "harvest", "exit", "set_config")}
 
 
-def check_instruction(data, accounts, events):
+def check_instruction(data, accounts, events, writable=None):
     kind = INSTRUCTIONS.get(data[:8])
     names = [e["name"] for e in events]
     allowed = {
@@ -307,40 +313,83 @@ def check_instruction(data, accounts, events):
         "exit": [[], ["Harvested"]],
     }
     require(names in allowed.get(kind, [[]]), f"{kind}: missing or unexpected events {names}")
+    if kind is None:
+        return
+    market_index = int(kind not in ("tick", "harvest", "void_season"))
+    require(len(accounts) > market_index, f"{kind}: missing market")
+    market = accounts[market_index]
+    require(writable is None or market in writable, f"{kind}: read-only market")
+    for event in events:
+        equal(f"{kind}.market", event["market"], market)
+    if kind == "set_config":
+        events.append(dict(name="SetConfig", market=market, season_id=None))
+        return
+    if kind in ("buy", "sell", "exit", "harvest"):
+        index = 1 if kind == "harvest" else 2
+        require(len(accounts) > index, f"{kind}: missing player")
+        player = accounts[index]
+        require(player not in (market, PROGRAM), f"{kind}: invalid player")
+        require(writable is None or player in writable, f"{kind}: read-only player")
+        if kind == "exit" and not events:
+            events.append(dict(name="Exit", market=market, season_id=None, owner=accounts[0]))
+        for event in events:
+            if "owner" in event:
+                if kind != "harvest":
+                    equal(event["name"] + ".owner", event["owner"], accounts[0])
+                event["player"] = player
+    if kind == "on_bell":
+        require(len(data) == 48, "on_bell: invalid arguments")
+        random, season = struct.unpack("<32sQ", data[8:])
+        if not events:
+            # A successful callback is itself evidence. Only replay knows
+            # whether the market was still waiting for this response.
+            events.append(dict(name="OnBell", market=market, season_id=season, randomness=random))
+            return
+        e = events[0]
+        equal("OnBell.season_id", e["season_id"], season)
+        equal("OnBell.randomness", e["randomness"], bytes(32) if e["void"] else random)
     if not events:
         return
-    market_index = int(kind in ("buy", "sell", "tick_fallback", "ring_bell", "on_bell", "exit"))
-    for event in events:
-        equal(f"{kind}.market", event["market"], accounts[market_index])
     e = events[-1]
     if kind in ("buy", "sell"):
+        require(len(data) == 25, f"{kind}: invalid arguments")
         side, amount, minimum = struct.unpack("<BQQ", data[8:])
         buy = kind == "buy"
         equal("Traded.buy", e["buy"], int(buy))
         equal("Traded.side", e["side"], side)
-        equal("Traded.owner", e["owner"], accounts[0])
-        if len(accounts) >= 3:
-            e["player"] = accounts[2]
         equal("Traded.input", e["amount" if buy else "shares"], amount)
         require(e["shares" if buy else "amount"] >= minimum, "Traded.min_out")
         for prior in events[:-1]:
             equal(prior["name"] + ".at", prior["at"], e["at"])
             if prior["name"] == "Harvested":
-                equal("Harvested.owner", prior["owner"], e["owner"])
+                require(0 < prior["season_id"] < e["season_id"], "invalid inline harvest season")
             else:
                 equal("SeasonOpened.season_id", prior["season_id"], e["season_id"])
-    elif kind == "on_bell":
-        random, season = struct.unpack("<32sQ", data[8:])
-        equal("OnBell.season_id", e["season_id"], season)
-        equal("OnBell.randomness", e["randomness"], bytes(32) if e["void"] else random)
-    elif kind in ("ring_bell", "void_season") and e["name"] == "SeasonSettled":
-        equal(f"{kind}.void", e["void"], 1)
+    elif e["name"] == "SeasonSettled":
+        # draw() independently derives the reason from time, coverage and requests.
+        reasons = {"on_bell": (0, 2), "ring_bell": (1, 2), "void_season": (2,)}
+        require(e["void_reason"] in reasons[kind], f"{kind}: invalid settlement cause")
 
 
 def transaction_keys(tx):
     loaded = tx["meta"].get("loadedAddresses") or {}
     return (tx["transaction"]["message"]["accountKeys"] + loaded.get("writable", [])
             + loaded.get("readonly", []))
+
+
+def writable_keys(msg, meta):
+    header = msg.get("header")
+    keys = msg["accountKeys"]
+    loaded = meta.get("loadedAddresses") or {}
+    if header is None:
+        # Older recordings omit static privileges. Lookup-table entries
+        # still distinguish writable and read-only addresses.
+        return set(keys + loaded.get("writable", []))
+    signed = header["numRequiredSignatures"]
+    end = len(keys) - header["numReadonlyUnsignedAccounts"]
+    signed_end = signed - header["numReadonlySignedAccounts"]
+    require(0 < signed_end <= signed <= end <= len(keys), "invalid account header")
+    return set(keys[:signed_end] + keys[signed:end] + loaded.get("writable", []))
 
 
 def transaction_events(row, tx, address, indexed_by=None):
@@ -360,16 +409,25 @@ def transaction_events(row, tx, address, indexed_by=None):
         if address not in keys:
             return []
     require(address in keys, f"missing market in {sig}")
-    inner = {item["index"]: item["instructions"] for item in meta["innerInstructions"] or []}
+    inner = {}
+    for item in meta["innerInstructions"] or []:
+        index = item["index"]
+        require(0 <= index < len(msg["instructions"]) and index not in inner, "invalid inner index")
+        inner[index] = item["instructions"]
     instructions = []
     for i, outer in enumerate(msg["instructions"]):
         for ix in [outer, *inner.get(i, [])]:
+            require(0 <= ix["programIdIndex"] < len(keys), "invalid program index")
             if keys[ix["programIdIndex"]] == PROGRAM:
+                require(all(0 <= j < len(keys) for j in ix["accounts"]), "invalid account index")
                 instructions.append((unbase58(ix["data"]), [keys[j] for j in ix["accounts"]]))
     try:
-        events = read_logs(meta["logMessages"], instructions)
+        events = read_logs(meta["logMessages"], instructions, writable_keys(msg, meta))
     except Failure as exc:
         raise Failure(f"{sig}: {exc}") from exc
+    for e in events:
+        if e["name"] == "OnBell":
+            e["block_time"] = tx.get("blockTime") if tx.get("blockTime") is not None else row.get("blockTime")
     return [dict(e, slot=tx["slot"], signature=sig,
                  network_fee=meta["fee"] if e.get("owner") == keys[0] else 0)
             for e in events if e["market"] == address]
@@ -428,11 +486,20 @@ class Pool:
         self.reserves = [seed, seed]
         self.collateral = seed
         self.positions = {}
+        self.players = {}
+        self.owners = {}
         self.fee_ppm = fee_ppm
         self.fees = 0
         self.paid = 0
 
+    def bind(self, e):
+        owner, player = e["owner"], e.get("player")
+        require(player and player != owner, "missing or invalid player")
+        equal("player account", player, self.players.setdefault(owner, player))
+        equal("player owner", owner, self.owners.setdefault(player, owner))
+
     def trade(self, e):
+        self.bind(e)
         side, owner = e["side"], e["owner"]
         require(side in (0, 1) and e["buy"] in (0, 1), "invalid side or direction")
         position = self.positions.setdefault(owner, [0, 0])
@@ -484,6 +551,7 @@ class Pool:
         return (storm * self.storm + calm * (PPM - self.storm)) // PPM
 
     def harvest(self, e):
+        self.bind(e)
         require(e["owner"] in self.positions, f"no position for {e['owner']}")
         storm, calm = self.positions.pop(e["owner"])
         equal("storm", e["storm"], storm)
@@ -595,11 +663,18 @@ def replay(season, events, market, rpc, proof=None):
     # The program's event time is clamped to last_at, even across a clock rollback.
     last_at, last_slot = start, opening["slot"]
     for i, e in enumerate(events):
-        name, at, slot = e["name"], e["at"], e["slot"]
+        name, slot = e["name"], e["slot"]
         try:
             equal("season_id", e["season_id"], season)
             equal("market", e["market"], market.addresses["market"])
+            if name == "Exit":
+                pool.bind(e)
+                require(e["owner"] not in pool.positions, "exit: missing harvest")
+                continue
+            at = e["at"]
             require(at >= last_at and slot >= last_slot, "time or slot regressed")
+            if slot == last_slot:
+                equal("time in same slot", at, last_at)
             last_at, last_slot = at, slot
             elapsed = at - start
             if i == 0:
@@ -626,7 +701,7 @@ def replay(season, events, market, rpc, proof=None):
                 settlement = e
             elif name == "Harvested":
                 pool.harvest(e)
-                harvests.append(e)
+                harvests.append({key: value for key, value in e.items() if key != "player"})
             else:
                 raise Failure("unexpected event")
         except Failure as exc:
@@ -672,8 +747,10 @@ def bell_slots(rpc, address, seasons):
                     season = e["season_id"]
                     if season < seasons[0]:
                         return slots
-                    if season in seasons:
-                        slots.setdefault(season, e["slot"])
+                    # A deadline void can be arbitrarily far from opening.
+                    # Prefer the first request or a coverage void as a hint.
+                    if season in seasons and e.get("void_reason") != 2:
+                        slots[season] = e["slot"]
             if len(slots) == len(seasons):
                 return slots
     return slots
@@ -743,35 +820,14 @@ def probe_indices(page):
     return sorted(probes)
 
 
-def find_harvests(rpc, address, season, events):
-    settlement = next(e for e in events if e["name"] == "SeasonSettled")
-    harvested = {e["owner"] for e in events if e["name"] == "Harvested"}
-    if len(harvested) >= settlement["open_positions"]:
-        return
-    players = {e["owner"]: e["player"] for e in events if e["name"] == "Traded" and "player" in e}
-    for owner, player in players.items():
-        if len(harvested) >= settlement["open_positions"]:
+def indexed_rows(rpc, key, low, high=math.inf):
+    """Oldest first within the range, even for a frequent trader."""
+    candidates = []
+    for page in pages(rpc, key):
+        candidates.extend(row for row in page if low <= row["slot"] <= high)
+        if page and page[-1]["slot"] < low:
             break
-        if owner in harvested:
-            continue
-        # A buy in the next season can include the harvest. Start at the
-        # settlement end of this player's index, even for a frequent trader.
-        candidates = []
-        for page in pages(rpc, player):
-            candidates.extend(row for row in page if row["slot"] >= settlement["slot"])
-            if page and page[-1]["slot"] < settlement["slot"]:
-                break
-        candidates.reverse()
-        for offset in range(0, len(candidates), BATCH):
-            rows = candidates[offset:offset + BATCH]
-            for row, tx in zip(rows, rpc.transactions(rows)):
-                for e in transaction_events(row, tx, address, player):
-                    if e["name"] == "Harvested" and e["season_id"] == season and e["owner"] == owner:
-                        events.append(e)
-                        harvested.add(owner)
-            if owner in harvested:
-                break
-    events.sort(key=lambda e: e["slot"])
+    return candidates[::-1]
 
 
 def latest_hint(rpc, head, opened):
@@ -784,8 +840,165 @@ def latest_hint(rpc, head, opened):
     return None
 
 
-def read_season(rpc, address, season, stream, landing):
-    """Read from a single cursor. Return [] for no events, None for a clipped range."""
+def complete_history(rpc, address, season, opening, rows, decoded, tip, contiguous):
+    """Fill in requests, callbacks and harvests by signature. An index hit
+    contributes the entire transaction, including any earlier silent calls.
+    """
+    def matching(name):
+        return [e for events in decoded.values() for e in events
+                if e["name"] == name and e["season_id"] == season]
+
+    def read(candidates, key=None, stop=None):
+        missing = [row for row in candidates if row["signature"] not in decoded]
+        for offset in range(0, len(missing), BATCH):
+            batch = missing[offset:offset + BATCH]
+            done = False
+            for row, tx in zip(batch, rpc.transactions(batch)):
+                events = transaction_events(row, tx, address, key)
+                decoded[row["signature"]] = events
+                if stop and any(e["season_id"] == season and e["name"] == stop for e in events):
+                    done = True
+            if done:
+                break
+
+    low = opening["slot"]
+    high = tip[0]["slot"] if tip else rows[0]["slot"]
+    if not contiguous:
+        # No tick can contribute to the draw after second 119. Both
+        # identity indexes include calls even on the regular tick cadence.
+        for key in (BELL_IDENTITY, CALLBACK_IDENTITY):
+            read(indexed_rows(rpc, key, low, high), key)
+
+    # A harvest can be arbitrarily late or inline in the next buy. Look up
+    # every outstanding player before choosing the earliest upper bound.
+    settled = matching("SeasonSettled")
+    harvested = {e["owner"] for e in matching("Harvested")}
+    if not settled or len(harvested) < settled[0]["open_positions"]:
+        players = {e["owner"]: e["player"] for e in matching("Traded")}
+        start = settled[0]["slot"] if settled else low
+        for owner, player in players.items():
+            if owner not in harvested:
+                read(indexed_rows(rpc, player, start, high), player, "Harvested")
+    if matching("SeasonSettled"):
+        return
+
+    # void_season needs only the market. Start just before the earliest
+    # harvest, or at the tip if no player has claimed yet. Never page back
+    # through the hours of idle ticks *after* a known harvest.
+    harvest = min(matching("Harvested"), key=lambda e: e["slot"], default=None)
+    if harvest and harvest["slot"] <= rows[0]["slot"]:
+        cursor = next((i for i, row in enumerate(rows) if row["signature"] == harvest["signature"]), None)
+        if cursor is not None:
+            read(rows[cursor:cursor + BATCH], stop="SeasonSettled")
+        if matching("SeasonSettled") or harvest["at"] < opening["at"] + DEADLINE:
+            return
+    elif tip and high > rows[0]["slot"]:
+        if harvest:
+            stream = pages(rpc, address, harvest["signature"])
+        else:
+            stream = itertools.chain([tip], pages(rpc, address, tip[-1]["signature"]))
+        for page in stream:
+            if not page:
+                continue
+            # The timeout itself may occupy a regular crank slot.
+            read(page[:BATCH], stop="SeasonSettled")
+            if not matching("SeasonSettled"):
+                read([page[i] for i in probe_indices(page)])
+            if matching("SeasonSettled"):
+                return
+            if page[-1]["slot"] <= rows[0]["slot"]:
+                break
+
+    # Irregular pages can hide a timeout from the initial probes.
+    deadline = low + DEADLINE * SLOTS_PER_SECOND
+    window = [row for row in rows if abs(row["slot"] - deadline) <= MARGIN * SLOTS_PER_SECOND]
+    read(sorted(window, key=lambda row: abs(row["slot"] - deadline)), stop="SeasonSettled")
+
+
+def ordered_history(rpc, decoded, rows):
+    """Keep invocation order within each transaction. For ties across
+    indexes use market order, or the block when outside that cursor.
+    """
+    by_slot = {}
+    for sig, events in decoded.items():
+        if events:
+            by_slot.setdefault(events[0]["slot"], []).append(sig)
+    for slot in sorted(by_slot):
+        signatures = by_slot[slot]
+        if len(signatures) > 1:
+            order = [row["signature"] for row in reversed(rows) if row["slot"] == slot]
+            if not set(signatures).issubset(order):
+                block = rpc.call("getBlock", [slot, BLOCK_OPTIONS])
+                order = (block or {}).get("signatures", [])
+                if not set(signatures).issubset(order):
+                    raise Incomplete(f"cannot order transactions at slot {slot}")
+            signatures.sort(key=order.index)
+        for sig in signatures:
+            yield from decoded[sig]
+
+
+def season_events(rpc, history, season):
+    """Replay invocation order before selecting this season's events.
+    In particular a missing event can itself contradict a successful call.
+    """
+    events = []
+    silent = []
+    phase = "idle"
+    for e in history:
+        name, number = e["name"], e["season_id"]
+        if name == "OnBell":
+            if number != season or phase == "idle":
+                continue  # WrongSeason or NotDrawing
+            require(phase != "drawing" and last_at < expires,
+                    f"on_bell at slot {e['slot']}: missing first settlement")
+            silent.append(e)
+            continue
+        if name == "SetConfig":
+            require(phase == "idle", "set_config during active season")
+            continue
+        if name == "Exit":
+            if events:
+                events.append(dict(e, season_id=season))
+            continue
+        if phase != "idle":
+            require(e["at"] >= last_at, "market time regressed")
+            last_at = e["at"]
+            # Live before expiry is also NotDrawing. If the next recorded
+            # Clock has reached expiry, check silent calls in that gap.
+            if last_at >= expires:
+                for call in silent:
+                    slot = call["slot"]
+                    require(slot != e["slot"], f"on_bell at slot {slot}: missing deadline settlement")
+                    at = call["block_time"]
+                    if at is None:
+                        block = rpc.call("getBlock", [slot, BLOCK_OPTIONS])
+                        at = (block or {}).get("blockTime")
+                    # Block time is an estimate, not the instruction Clock.
+                    if at is None or at >= expires:
+                        raise Incomplete(f"on_bell at slot {slot} may have expired without settling")
+            silent.clear()
+            if number != season:
+                require(name == "Harvested" and number < season,
+                        f"interleaved season {number} at slot {e['slot']}")
+        if number != season:
+            continue
+        events.append(e)
+        if name == "SeasonOpened":
+            phase = "live"
+            last_at = e["at"]
+            expires = last_at + DEADLINE
+        elif name == "BellRequested":
+            require(phase != "idle", "BellRequested outside an active season")
+            phase = "drawing"
+        elif name == "SeasonSettled":
+            phase = "idle"
+    return events
+
+
+def read_season(rpc, address, season, stream, landing, tip=None):
+    """Read the live interval contiguously. A deadline cursor only locates
+    the opening. It cannot put an upper bound on the time of settlement.
+    """
     rows, found = [], {}
 
     def fetch(indices):
@@ -806,7 +1019,7 @@ def read_season(rpc, address, season, stream, landing):
                 for e in found[i]:
                     if e["season_id"] == season and e["name"] == boundary:
                         return e
-                    if e["name"] == "Harvested":
+                    if e["name"] in ("Harvested", "OnBell", "Exit", "SetConfig"):
                         continue
                     if boundary == "SeasonOpened" and e["season_id"] < season:
                         return e
@@ -814,24 +1027,7 @@ def read_season(rpc, address, season, stream, landing):
                         return e
         return None
 
-    def deadline_void(opening):
-        # A timeout can be six idle pages away. First check whether the
-        # probes already located it or proved the season ended earlier.
-        for events in found.values():
-            for e in events:
-                if e["season_id"] == season and e["name"] == "SeasonSettled":
-                    return e["void_reason"] == 2
-                if e["at"] < opening["at"] + DEADLINE and (e["season_id"] > season or
-                        (e["season_id"] == season and e["name"] == "Harvested")):
-                    return False
-        deadline = opening["slot"] + DEADLINE * SLOTS_PER_SECOND
-        window = [i for i in range(pivot - 1, -1, -1)
-                  if abs(rows[i]["slot"] - deadline) <= MARGIN * SLOTS_PER_SECOND]
-        result = extend(window, "SeasonSettled")
-        return result and result["season_id"] == season and result["void_reason"] == 2
-
     pivot = opening = None
-    previous_start = 0
     for page in stream:
         if not page:
             continue
@@ -848,10 +1044,10 @@ def read_season(rpc, address, season, stream, landing):
                 e["season_id"] == season and e["name"] in ("Traded", "SeasonOpened", "Ticked")
                 for e in found[i])), None)
             if pivot is None:
-                if any(e["season_id"] < season and e["name"] != "Harvested"
+                if any(e["season_id"] is not None and e["season_id"] < season
+                       and e["name"] not in ("Harvested", "OnBell")
                        for i in probes for e in found[i]):
                     break
-                previous_start = start
                 continue
             start = pivot
             # A trade or fresh sample belongs to the first 120 seconds.
@@ -866,21 +1062,20 @@ def read_season(rpc, address, season, stream, landing):
         seen = any(e["season_id"] == season for events in found.values() for e in events)
         return None if seen else []
 
-    # Walk back towards the tip, including the newer neighbouring page.
-    # A silent drawing interval can straddle the page break.
-    newer = range(pivot - 1, previous_start - 1, -1)
-    drawing = opening["slot"] + (120 + MARGIN) * SLOTS_PER_SECOND
+    # Always read through the measurement period, including silent calls
+    # between the last fresh sample and the first request.
+    newer = range(pivot - 1, -1, -1)
+    drawing = opening["slot"] + 120 * SLOTS_PER_SECOND
     split = next((j for j, i in enumerate(newer) if rows[i]["slot"] > drawing), len(newer))
-    boundary = extend(newer[:split], "SeasonSettled")
-    if not boundary and not deadline_void(opening):
-        boundary = extend(newer[split:], "SeasonSettled")
+    boundary = extend(newer[:split + BATCH], "SeasonSettled")
     if boundary and boundary["season_id"] != season:
         return None
 
-    events = [e for i in sorted(found, reverse=True) for e in found[i] if e["season_id"] == season]
+    decoded = {rows[i]["signature"]: found[i] for i in sorted(found, reverse=True)}
+    complete_history(rpc, address, season, opening, rows, decoded, tip, boundary is not None)
+    events = season_events(rpc, ordered_history(rpc, decoded, rows), season)
     if not any(e["name"] == "SeasonSettled" for e in events):
         return None
-    find_harvests(rpc, address, season, events)
     return events
 
 
@@ -917,7 +1112,7 @@ def collect(rpc, address, seasons, market=None):
                 before, ceiling = block["signatures"][0], landed
                 landing = landed
         stream = pages(rpc, address, before) if before else itertools.chain([tip], walk)
-        history[season] = read_season(rpc, address, season, stream, landing)
+        history[season] = read_season(rpc, address, season, stream, landing, tip)
         if history[season]:
             opening = history[season][0]
             before, ceiling = opening["signature"], opening["slot"]

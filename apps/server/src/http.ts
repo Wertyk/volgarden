@@ -129,6 +129,7 @@ export function http(d: Dependencies) {
       market,
       sponsor: d.sponsor,
       bots: d.live.bots(),
+      botsReady: d.live.botsReady(),
     }),
   );
   app.get("/api/live", (c) =>

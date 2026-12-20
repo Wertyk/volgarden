@@ -12,6 +12,7 @@ import {
   type GameActions,
   type Pending,
   retryRead,
+  type TradeGuard,
   type TxStatus,
 } from "@volgarden/application";
 import type { Side } from "@volgarden/domain";
@@ -123,19 +124,32 @@ export class SolanaGameActions implements GameActions {
     );
     await this.senders.base.send(this.sponsor, [ix]);
   }
-  buy(owner: string, side: Side, amount: bigint, minOut: bigint) {
-    return this.trade(owner, side, amount, minOut, true);
+  buy(owner: string, side: Side, amount: bigint, minOut: bigint, check?: TradeGuard) {
+    return this.trade(owner, side, amount, minOut, true, check);
   }
-  sell(owner: string, side: Side, shares: bigint, minOut: bigint) {
-    return this.trade(owner, side, shares, minOut, false);
+  sell(owner: string, side: Side, shares: bigint, minOut: bigint, check?: TradeGuard) {
+    return this.trade(owner, side, shares, minOut, false, check);
   }
-  private async trade(id: string, side: Side, input: bigint, minOut: bigint, buy: boolean) {
+  private async trade(
+    id: string,
+    side: Side,
+    input: bigint,
+    minOut: bigint,
+    buy: boolean,
+    check?: TradeGuard,
+  ) {
     const owner = this.owner(id);
     const args = { owner, market: this.c.market, side: side === "storm" ? 0 : 1, minOut };
     const ix = buy
       ? await getBuyInstructionAsync({ ...args, amount: input }, this.options)
       : await getSellInstructionAsync({ ...args, shares: input }, this.options);
-    const signature = await this.senders.rollup.send(owner, [ix], this.signers.beforeTrade);
+    const signature = await this.senders.rollup.send(
+      owner,
+      [ix],
+      this.signers.beforeTrade,
+      undefined,
+      check,
+    );
     const logs = await this.senders.rollup.logs(signature);
     for (const event of decodeEvents(logs, this.c.program)) {
       if (event.kind !== "Traded") continue;

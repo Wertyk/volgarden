@@ -41,6 +41,8 @@ def recording(reason=0):
     events = []
     for i, line in enumerate(encoded):
         event = v.decode(line)
+        if "owner" in event:
+            event["player"] = "player-" + event["owner"]
         slot = 1 if i < 2 else i * 10
         event.update(slot=slot, signature=str(slot), network_fee=0)
         events.append(event)
@@ -74,6 +76,8 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(self.check(events)[0], 0)
         verified = json.loads(path.read_text())
         self.assertEqual(verified["status"], "verified")
+        self.assertEqual(verified["trust"], v.TRUST)
+        self.assertEqual(set(verified["inputs"]["harvests"][0]), set(events[-2]) - {"player"})
         market = account()
         market.results[1]["k"] += 1
         self.assertEqual(self.check(events, market=market)[0], 1)
@@ -245,8 +249,8 @@ class LogTests(unittest.TestCase):
             if name == "SeasonSettled":
                 args = bytes([30]) + bytes(31) + struct.pack("<Q", 1)
             data = v.base58(v.discriminator("global:" + kind) + args)
-            ix = dict(programIdIndex=2, accounts=[1] if kind in ("tick", "harvest") else [0, 1],
-                      data=data)
+            accounts = dict(tick=[1], harvest=[1, 4], buy=[0, 1, 4], sell=[0, 1, 4])
+            ix = dict(programIdIndex=2, accounts=accounts.get(kind, [0, 1]), data=data)
             other, own = "Program Foreign", "Program " + v.PROGRAM
             spoof = "Program data: " + REC["normal"][0]
             logs = [other + " invoke [1]", spoof, own + " invoke [2]",
@@ -255,7 +259,8 @@ class LogTests(unittest.TestCase):
                     own + " success", spoof, other + " success"]
             meta = dict(logMessages=logs, err=None, fee=0,
                         innerInstructions=[dict(index=0, instructions=[ix])])
-            msg = dict(accountKeys=[owner, MARKET, v.PROGRAM, "Foreign"],
+            player = "player-" + v.decode(lines[-1]).get("owner", "")
+            msg = dict(accountKeys=[owner, MARKET, v.PROGRAM, "Foreign", player],
                        instructions=[dict(programIdIndex=3)])
             tx = dict(slot=i, meta=meta, transaction=dict(message=msg, signatures=[str(i)]))
             row = dict(slot=i, signature=str(i), err=None)

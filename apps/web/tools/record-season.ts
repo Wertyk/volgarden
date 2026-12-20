@@ -24,6 +24,7 @@ const keepAwake = async () => {
     } catch {
       if (controller.signal.aborted) return;
     }
+    session.botsReady = false;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
 };

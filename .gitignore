@@ -7,3 +7,4 @@ node_modules/
 evidence/*.tmp
 evidence/*.state.json
 __pycache__/
+spending.sqlite*

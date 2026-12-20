@@ -550,3 +550,72 @@ it("rechecks the 100-slot crank repair boundary before sending the admin transac
 it("defaults to the SOL/USD market", () => {
   expect(config.feed).toBe("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu");
 });
+
+it.each([1, 2])(
+  "FINAL-04 refuses at checkpoint %i around signing without broadcasting",
+  async (stop) => {
+    const payer = await generateKeyPairSigner();
+    const owner = { ...payer, signTransactions: vi.fn(payer.signTransactions) };
+    const { transport, calls } = mockSender({ confirmationStatus: "confirmed", err: null });
+    const actions = new SolanaGameActions(
+      config,
+      { base: transport, rollup: transport },
+      { owners: [owner] },
+    );
+    let count = 0;
+    await expect(
+      actions.buy(owner.address, "storm", 10000000n, 0n, async () => {
+        if (++count === stop) throw Error("Order expired");
+      }),
+    ).rejects.toThrow("Order expired");
+    expect(owner.signTransactions).toHaveBeenCalledTimes(stop - 1);
+    expect(calls).not.toContain("sendTransaction");
+  },
+);
+
+it("FINAL-04 checks again after asynchronous pre-send work", async () => {
+  const owner = await generateKeyPairSigner();
+  const { transport, calls } = mockSender({ confirmationStatus: "confirmed", err: null });
+  let expired = false;
+  const actions = new SolanaGameActions(
+    config,
+    { base: transport, rollup: transport },
+    {
+      owners: [owner],
+      beforeTrade: async () => {
+        expired = true;
+      },
+    },
+  );
+  await expect(
+    actions.buy(owner.address, "storm", 10000000n, 0n, async () => {
+      if (expired) throw Error("Expired before broadcast");
+    }),
+  ).rejects.toThrow("Expired before broadcast");
+  expect(calls).not.toContain("sendTransaction");
+});
+
+it("FINAL-04 allows new consent for an identical order after a pre-send refusal", async () => {
+  const owner = await generateKeyPairSigner();
+  const { transport, sender, calls } = mockSender({ confirmationStatus: "confirmed", err: null });
+  const actions = new SolanaGameActions(
+    config,
+    { base: transport, rollup: transport },
+    { owners: [owner] },
+    { base: sender, rollup: sender },
+  );
+  const event = { ...trade, owner: owner.address };
+  vi.spyOn(sender, "logs").mockResolvedValue(
+    logs.map((s) =>
+      s === line ? `Program data: ${base64.decode(getTradedEventEncoder().encode(event))}` : s,
+    ),
+  );
+  const check = vi
+    .fn(async () => {})
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(Error("Order expired"));
+  const buy = () => actions.buy(owner.address, "storm", 20000n, 0n, check);
+  await expect(buy()).rejects.toThrow("Order expired");
+  await expect(buy()).resolves.toMatchObject({ out: 34567n });
+  expect(calls.filter((method) => method === "sendTransaction")).toHaveLength(1);
+}, 2000);

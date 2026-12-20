@@ -15,7 +15,7 @@ import {
   signed,
 } from "./model";
 import { explorer } from "./scene";
-import type { Device, Session, WithdrawalState } from "./session";
+import { type Device, ownerLabel, type Session, type WithdrawalState } from "./session";
 
 export function Trade({
   m,
@@ -52,7 +52,15 @@ export function Trade({
       <div className="orders">
         <div className="ticket">
           <span className="linePrice">
-            <b>{vm?.line.toFixed(1) ?? "—"} bp</b> pays 0.50 each
+            {m?.phase === "idle" && vm ? (
+              <>
+                Est. next line <b>{vm.ticketLine.toFixed(1)} bp</b>
+              </>
+            ) : (
+              <>
+                <b>{vm?.line.toFixed(1) ?? "—"} bp</b> pays 0.50 each
+              </>
+            )}
           </span>
           {vm && !vm.canTrade ? (
             <p className="closed">
@@ -320,7 +328,10 @@ export function Withdrawal({
       {pending && cash ? (
         <>
           <p className="cashStatus" role="status">
-            Step {Object.keys(stages).indexOf(cash.stage) + 1} of 5 · {stages[cash.stage]}
+            Step {Object.keys(stages).indexOf(cash.stage) + 1} of 5 ·{" "}
+            {cash.stage === "rejoin" && account.error && !busy
+              ? "DEW delivered. Return pending."
+              : stages[cash.stage]}
             {cash.stage !== "rejoin" && (
               <>
                 <br />
@@ -464,8 +475,10 @@ export function Rankings({
 }) {
   const [total, setTotal] = useState(false);
 
+  const v = m && plate(m);
+  const settlement = v?.result?.stormPpm;
   const [rows, setRows] = useState<
-    Awaited<ReturnType<Leaderboard["run"]>> & { seasonId: bigint }
+    Awaited<ReturnType<Leaderboard["run"]>> & { seasonId: bigint; settlement?: bigint }
   >();
   const [failed, setFailed] = useState(false);
   const latest = useRef(m);
@@ -483,7 +496,7 @@ export function Rankings({
         if (market) {
           const list = await retryRead(clock, () => ranks.run(market));
           if (!stopped) {
-            setRows({ ...list, seasonId: market.seasonId });
+            setRows({ ...list, seasonId: market.seasonId, settlement });
             setFailed(false);
           }
         }
@@ -497,9 +510,13 @@ export function Rankings({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [open, session, m?.seasonId, frozen]);
-  const list = rows?.seasonId === m?.seasonId ? (total ? rows?.total : rows?.season) : undefined;
-  const v = m && plate(m);
+  }, [open, session, m?.seasonId, settlement, frozen, session?.botsReady, session?.bots.length]);
+  const list =
+    rows && rows.seasonId === m?.seasonId && rows.settlement === settlement
+      ? total
+        ? rows.total
+        : rows.season
+      : undefined;
   const split = v?.result && displayedPair(v.result.stormPpm);
   return (
     <section>
@@ -532,20 +549,14 @@ export function Rankings({
             <tr>
               <th>Rank</th>
               <th>Player</th>
-              <th>P&amp;L at pool price · DEW</th>
+              <th>{v?.result ? "Settled P&L" : "P&L at pool price"} · DEW</th>
             </tr>
           </thead>
           <tbody>
             {list.map((p, i) => (
               <tr key={p.owner}>
                 <td>{i + 1}</td>
-                <td>
-                  {p.bot
-                    ? `${session.bots.find((b) => b.owner === p.owner)?.name} · bot`
-                    : p.owner === owner
-                      ? "you"
-                      : `${p.owner.slice(0, 8)}…`}
-                </td>
+                <td>{ownerLabel(session, p.owner, owner, 8)}</td>
                 <td className={(total ? p.totalPnl : p.seasonPnl) < 0n ? "loss" : "gain"}>
                   {signed(total ? p.totalPnl : p.seasonPnl)}
                 </td>

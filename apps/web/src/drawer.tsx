@@ -34,7 +34,7 @@ export function useDrawer(pending: boolean) {
   return { active, open };
 }
 
-function Guide({ m, session }: { m?: MarketView; session?: Session }) {
+function Guide({ m, session, now }: { m?: MarketView; session?: Session; now?: bigint }) {
   return (
     <section>
       <h2>You trade how hard the price shakes.</h2>
@@ -53,14 +53,17 @@ function Guide({ m, session }: { m?: MarketView; session?: Session }) {
       </p>
       <h3>The garden</h3>
       <p>
-        Every plant is an open position. Calm grows cacti, Storm grows flowers, and more shares grow
-        more blooms.
+        Plants show open positions, then positions held at settlement. Calm grows cacti, Storm grows
+        flowers, and more shares grow more blooms.
       </p>
       <p className="fine">
         The trace follows {pairLabel(session?.feedAddress) ?? "price"} returns. Shaking now measures
         the season so far. Market expects translates the pool price to the same scale. One basis
-        point (bp) is 0.01%. At the line{m ? ` (${plate(m).line.toFixed(1)} bp)` : ""}, both shares
-        pay 0.50.
+        point (bp) is 0.01%. At the line, both shares pay 0.50.{" "}
+        {m &&
+          (m.phase === "idle"
+            ? `Estimated next line · ${plate(m, now).ticketLine.toFixed(1)} bp. It moves until the first buy.`
+            : `This season’s line · ${plate(m, now).line.toFixed(1)} bp.`)}
       </p>
       <p>
         Solana devnet. DEW is a test token with no value. New players receive 1,000 DEW when
@@ -85,12 +88,14 @@ export function Drawer({
   account,
   session,
   m,
+  now,
   frozen,
   disabled,
 }: ReturnType<typeof useDrawer> & {
   account: Account;
   session?: Session;
   m?: MarketView;
+  now?: bigint;
   frozen: boolean;
   disabled: boolean;
 }) {
@@ -183,7 +188,7 @@ export function Drawer({
           ))}
         </div>
         <div role="tabpanel" hidden={tab !== "guide"} aria-labelledby="tab-guide" id="guide">
-          <Guide m={m} session={session} />
+          <Guide m={m} now={now} session={session} />
         </div>
         <div
           role="tabpanel"

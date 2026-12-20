@@ -67,6 +67,7 @@ it("exposes only the public contract and pins CSP to the network", async () => {
     market,
     sponsor: admin,
     bots,
+    botsReady: true,
   });
   expect(baseRpc).toBe("https://rpc.magicblock.app/devnet");
   expect(res.headers.get("content-security-policy")).toContain("img-src 'self' data:");
@@ -254,8 +255,10 @@ it("counts open streams, emits bot updates and a 15 second heartbeat, closes on 
     const read = async () => new TextDecoder().decode((await reader?.read())?.value);
     expect(await read()).toContain("event: visitors");
     expect(await read()).toContain("event: bots");
+    expect(await read()).toContain("event: botsReady\ndata: true");
     live.changed();
     expect(await read()).toContain("Breeze");
+    expect(await read()).toContain("event: botsReady\ndata: true");
     await vi.advanceTimersByTimeAsync(15000);
     expect(await read()).toContain("heartbeat");
     const other = await app.request("/api/live");

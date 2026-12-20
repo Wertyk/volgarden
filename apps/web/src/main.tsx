@@ -109,7 +109,11 @@ function MarketScreen({ retry }: { retry: () => void }) {
               : "Live";
   const disabled = !m || recorded || frozen;
   useTabTitle(disabled || !vm ? status : vm.tabTitle);
-  const me = account.player;
+  const me = vm?.result
+    ? account.finalPlayer?.owner === owner
+      ? account.finalPlayer
+      : undefined
+    : account.player;
   const withPlayer = (p: typeof me) =>
     p && p.seasonId === m?.seasonId
       ? [p, ...players.filter((row) => row.owner !== owner)]
@@ -348,7 +352,7 @@ function MarketScreen({ retry }: { retry: () => void }) {
           )}
         </div>
       </main>
-      <Drawer {...drawer} {...{ account, session, m, frozen, disabled }} />
+      <Drawer {...drawer} {...{ account, session, m, now, frozen, disabled }} />
       <footer>
         Solana devnet · MagicBlock Ephemeral Rollup <span>Test DEW has no monetary value.</span>
       </footer>

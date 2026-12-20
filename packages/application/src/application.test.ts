@@ -189,7 +189,13 @@ it("quotes fresh state, protects the limit and returns the event fill", async ()
     out: 12345n,
     fee: 10n,
   });
-  expect(f.actions.buy).toHaveBeenCalledWith("alice", "calm", SHARE, (q.out * 995000n) / 1000000n);
+  expect(f.actions.buy).toHaveBeenCalledWith(
+    "alice",
+    "calm",
+    SHARE,
+    (q.out * 995000n) / 1000000n,
+    expect.any(Function),
+  );
   expect(await trade.run("alice", { ...intent, kind: "sell" }, 0n)).toMatchObject({
     ok: false,
     error: "NoPosition",
@@ -534,7 +540,13 @@ it("trades smaller, cancels on disconnect and prioritizes overdue harvest on wak
   const snapshot = { market, slot: 1000n };
   await garden.step(snapshot);
   await garden.step(snapshot);
-  expect(f.actions.buy).toHaveBeenCalledWith(me.owner, "storm", me.balance, expect.any(BigInt));
+  expect(f.actions.buy).toHaveBeenCalledWith(
+    me.owner,
+    "storm",
+    me.balance,
+    expect.any(BigInt),
+    expect.any(Function),
+  );
   f.advance(3000);
   f.store.tradeState = async () => {
     garden.visitors(0);
@@ -679,6 +691,7 @@ it("enforces pool sizing even for a strategy proposing more than the maximum", a
     "storm",
     (market.collateral * 6n) / 100n,
     expect.any(BigInt),
+    expect.any(Function),
   );
 });
 
@@ -868,7 +881,7 @@ it("protects the displayed absolute minimum even after a fresh quote", async () 
   });
   expect(f.actions.buy).not.toHaveBeenCalled();
   await trade.run("alice", { ...request, minOut: SHARE }, 0n);
-  expect(f.actions.buy).toHaveBeenCalledWith("alice", "calm", SHARE, SHARE);
+  expect(f.actions.buy).toHaveBeenCalledWith("alice", "calm", SHARE, SHARE, expect.any(Function));
 });
 
 it.each([-10, 10])(
@@ -1032,4 +1045,112 @@ it("checks the displayed sale minimum and preserves the slippage refusal code", 
     message: "The price moved. Check the new price.",
   });
   expect(f.actions.sell).not.toHaveBeenCalled();
+});
+
+const openingPool = {
+  ...market,
+  collateral: 1000n * SHARE,
+  stormReserve: 1000n * SHARE,
+  calmReserve: 1000n * SHARE,
+  config: { ...market.config, feePpm: 20000n, seedMax: 1000n * SHARE },
+};
+
+it.each(["quote read", "preparation", "signing", "closed", "changed"])(
+  "FINAL-04 stops a second-89 buy before broadcast after %s",
+  async (delay) => {
+    const f = fake();
+    const first = quoteBuy(openingPool, player, 100n, "storm", 10n * SHARE);
+    if (!first.ok) throw Error(first.error);
+    let current = { ...openingPool, ...first, lastAt: 189n };
+    expect(quoteBuy(current, player, 189n, "storm", 10n * SHARE)).toMatchObject({ out: 19318332n });
+    f.store.tradeState = async () => {
+      if (delay === "quote read") f.advance(34000);
+      return { market: current, player };
+    };
+    const broadcast = vi.fn();
+    f.actions.buy = async (_, side, amount, minOut, check) => {
+      expect(minOut).toBe(19125148n);
+      if (delay === "preparation") f.advance(34000);
+      await check?.();
+      if (delay === "signing") f.advance(34000);
+      current =
+        delay === "closed"
+          ? { ...current, lastAt: 190n }
+          : {
+              ...current,
+              phase: "idle",
+              lastAt: 223n,
+              meter: { ...current.meter, lastTickAt: 223n, publishedAt: 223n },
+            };
+      if (delay !== "closed") {
+        expect(quoteBuy(current, player, current.lastAt, side, amount, minOut)).toMatchObject({
+          ok: true,
+          seasonId: 2n,
+          out: 19504892n,
+        });
+      }
+      await check?.();
+      broadcast();
+      return { signature: "late", seasonId: 2n, out: 19504892n, fee: 200000n };
+    };
+    const result = await new PlaceTrade(f).run(
+      "alice",
+      { kind: "buy", side: "storm", amount: 10n * SHARE },
+      10000n,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error:
+        delay === "closed"
+          ? "TradingClosed"
+          : delay === "changed"
+            ? "SeasonChanged"
+            : "OrderExpired",
+    });
+    expect(broadcast).not.toHaveBeenCalled();
+  },
+);
+
+it("FINAL-15 announces completed recovery only after all replacement lookups succeed", async () => {
+  const game = fake();
+  const changed = vi.fn();
+  const garden = await RunGarden.create({
+    ...game,
+    random,
+    derive: async (name, i) => `${name}-${i}`,
+    join: async () => {},
+    changed,
+  });
+  game.store.locate = vi.fn().mockRejectedValue(Error("base offline"));
+  garden.visitors(1);
+  const snapshot = { market, slot: 1000n };
+  await expect(garden.step(snapshot)).rejects.toThrow("base offline");
+  expect(garden.botsReady).toBe(false);
+  game.advance(15001);
+  game.store.locate = async (owner) =>
+    owner.endsWith("-0") || owner === "Contrarian-1"
+      ? { where: "rollup", player: { ...player, owner } }
+      : { where: "missing" };
+  await garden.step(snapshot);
+  expect(garden.botsReady).toBe(true);
+  expect(garden.labels()).toContainEqual({ owner: "Contrarian-1", name: "Contrarian" });
+  expect(changed).toHaveBeenCalled();
+});
+
+it("FINAL-04 accepts the first buy opening the quoted next season", async () => {
+  const game = fake();
+  const idle = { ...openingPool, phase: "idle" as const };
+  game.store.tradeState = async () => ({ market: idle, player });
+  game.actions.buy = async (_, _side, _amount, _minOut, check) => {
+    await check?.();
+    await check?.();
+    return { signature: "open", seasonId: 2n, out: 19504892n, fee: 200000n };
+  };
+  expect(
+    await new PlaceTrade(game).run(
+      "alice",
+      { kind: "buy", side: "storm", amount: 10n * SHARE },
+      10000n,
+    ),
+  ).toMatchObject({ ok: true, quote: { seasonId: 2n }, seasonId: 2n });
 });

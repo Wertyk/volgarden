@@ -53,6 +53,9 @@ export class RunGarden {
     );
     return new RunGarden(game, roster);
   }
+  get botsReady() {
+    return this.recovered;
+  }
   labels() {
     // Retired bots remain visible in lifetime rankings.
     return [...this.roster.map(({ name, owner }) => ({ name, owner })), ...this.retired];
@@ -134,6 +137,7 @@ export class RunGarden {
       }
     }
     this.recovered = this.count > 0;
+    if (this.recovered) this.game.changed();
   }
   private async ensure(bot: Resident, m: MarketView) {
     while (this.count) {

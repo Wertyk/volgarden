@@ -12,7 +12,7 @@ import {
 } from "@volgarden/application";
 import { hasPosition, type MarketView, MIN_TRADE, type PlayerView, PPM } from "@volgarden/domain";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { format, playerBalance } from "./model";
+import { format, playerBalance, tradingEnded } from "./model";
 import {
   type Device,
   Notice,
@@ -117,6 +117,19 @@ async function finishWithdrawal(
     return step;
   } catch (error) {
     game.signal?.throwIfAborted();
+    if (
+      error instanceof RetryNotice &&
+      saved?.stage === "rejoin" &&
+      saved.problem?.retryAt !== undefined
+    ) {
+      // One scheduled retry has already failed. Keep the receipt and let the
+      // player choose when to retry the return, including after a reload.
+      const problem = { message: interruptions.rejoin };
+      const paused = { ...saved, problem };
+      await journal.save(paused);
+      update(paused);
+      throw new Notice(problem.message);
+    }
     if (error instanceof GameError || error instanceof RetryNotice) {
       // Preserve the exact pending signature (if any) and the server's wait
       // across reloads. A definite refusal waits for the player's decision.
@@ -146,6 +159,11 @@ export function useAccount(
 ) {
   const [device, setDevice] = useState<Device>();
   const [player, setPlayer] = useState<PlayerView>();
+  const [finalPlayer, setFinalPlayer] = useState<PlayerView>();
+  const closedSeason = useEffectEvent(() =>
+    market && tradingEnded(market) ? market.seasonId : undefined,
+  );
+  const settled = market?.phase === "idle" ? market.seasonId : undefined;
   const [cash, setCash] = useState<WithdrawalState>();
   const [busy, setBusy] = useState("");
   const lock = useRef<AbortController | null>(null);
@@ -173,6 +191,7 @@ export function useAccount(
     let cancelled = false;
     setPlayer(undefined);
     setDevice(undefined);
+    setFinalPlayer(undefined);
     setCash(undefined);
     setProblem(undefined);
     setReceipt(undefined);
@@ -192,8 +211,12 @@ export function useAccount(
           setProblem(saved.problem);
           return;
         }
+        const closed = closedSeason();
         const restored = await restorePlayer(account);
-        if (!cancelled && restoring.current) setPlayer(restored);
+        if (!cancelled && restoring.current) {
+          setPlayer(restored);
+          if (restored?.seasonId === closed) setFinalPlayer(restored);
+        }
       })
       .catch((error) => {
         if (!cancelled && restoring.current)
@@ -212,7 +235,11 @@ export function useAccount(
       reading = true;
       try {
         const fresh = await device.game.store.tradeState(device.owner);
-        if (!done && !lock.current) setPlayer(fresh.player);
+        if (!done && !lock.current) {
+          setPlayer(fresh.player);
+          if (tradingEnded(fresh.market) && fresh.market.seasonId === fresh.player.seasonId)
+            setFinalPlayer(fresh.player);
+        }
       } catch {
         /* Leave the last confirmed player in place. */
       } finally {
@@ -220,13 +247,13 @@ export function useAccount(
       }
     };
     // Harvest may reach the market subscription before the player poll.
-    if (updating) void read();
+    if (updating || settled !== undefined) void read();
     const timer = setInterval(read, 2100);
     return () => {
       done = true;
       clearInterval(timer);
     };
-  }, [device, ready, frozen, busy, updating]);
+  }, [device, ready, frozen, busy, updating, settled]);
 
   async function run(label: string, job: (signal: AbortSignal) => Promise<void>, failure: string) {
     if (lock.current || frozen || !session || session.mode === "recorded") return;
@@ -309,6 +336,12 @@ export function useAccount(
           (m) => (m.phase === "idle" ? m.seasonId + 1n : m.seasonId) === season,
         );
         if (!result.ok) {
+          if ("fill" in result) {
+            setLast({ signature: result.fill.signature, layer: "rollup" });
+            setLastTrade(new Date().toLocaleTimeString("en-GB"));
+            setPlayer(await confirmedPlayer(device).catch(() => player));
+            throw new Notice(result.message);
+          }
           if (result.error === "Slippage") {
             await refresh?.().catch(() => {
               // The subscription will supply the next quote if the read failed.
@@ -406,6 +439,7 @@ export function useAccount(
   return {
     device,
     player,
+    finalPlayer,
     ready,
     busy,
     error,

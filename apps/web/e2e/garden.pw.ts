@@ -468,9 +468,13 @@ test("the proof uses local evidence, fits the screen and links to settlement", a
   });
   await page.goto("/proof");
   await expect(page.getByRole("heading", { name: /Season evidence/ })).toBeVisible();
+  await expect(page.locator(".proof-intro")).toContainText(
+    "replays the recorded oracle prices and recomputes returns, the bell and the payouts",
+  );
   await capture(page, info, "proof", true);
   const ledger = page.getByRole("table");
   if (await ledger.isVisible()) {
+    await expect(page.getByText("Trading fees, bots included")).toBeVisible();
     const settlements = ledger.getByRole("link", { name: /Settlement for season/ });
     await expect(settlements.first()).toHaveAttribute(
       "href",
@@ -492,6 +496,7 @@ test("the proof uses local evidence, fits the screen and links to settlement", a
   } else {
     await expect(page.getByText(/No verified seasons yet/)).toBeVisible();
   }
+  if (info.project.name === "phone") await page.setViewportSize({ width: 360, height: 740 });
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     page.viewportSize()?.width ?? 0,
@@ -797,3 +802,103 @@ for (const rate of [1, 4]) {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   });
 }
+
+test.describe("Final audit", () => {
+  test.beforeEach(async ({ page }, info) => {
+    if (info.project.name === "phone") await page.setViewportSize({ width: 360, height: 740 });
+  });
+  for (const [mode, message] of [
+    ["expired", "Order expired"],
+    ["late-fill", "Buy confirmed in season 2, quoted for 1"],
+  ]) {
+    test(`FINAL-04 reports ${mode} without a normal buy receipt`, async ({ page }) => {
+      await page.goto(`/?fake=${mode}`);
+      await play(page);
+      await page.locator(".order.storm").click();
+      await expect(page.locator(".tradeNote [role=alert]")).toContainText(message);
+      await expect(page.locator(".balance")).toHaveText(
+        mode === "expired" ? "1,000.00 DEW" : "990.00 DEW",
+      );
+      await checkBoxes(page);
+    });
+  }
+
+  test("FINAL-05 paid withdrawal can retry just the return", async ({ page }) => {
+    await page.goto("/?fake=return-failed");
+    await play(page);
+    await expect(page.locator(".balance")).toHaveText("1,000.00 DEW");
+    await page.getByRole("button", { name: "Take your DEW home" }).click();
+    await page.getByLabel("Solana address").fill("11111111111111111111111111111111");
+    await page.getByLabel("DEW amount").fill("20");
+    await page.getByRole("button", { name: "Send DEW" }).click();
+    await expect(page.locator(".payment")).toContainText("20.00 DEW sent");
+    await expect(page.locator(".cashStatus")).toContainText("DEW delivered. Return pending.");
+    await page.getByRole("button", { name: "Retry return" }).click();
+    await expect(page.locator(".balance")).toHaveText("980.00 DEW");
+    await expect(page.locator(".payment")).toContainText("20.00 DEW sent");
+  });
+
+  test("FINAL-06 a sale in another tab cannot win at settlement", async ({ page }) => {
+    await recordGarden(page);
+    await page.goto("/?fake=sold");
+    await expect(page.locator(".plant.own")).toHaveCount(1);
+    await expect(page.locator(".result b")).toContainText("Your season · −9.90 DEW");
+    await expect(page.locator(".garden")).toHaveAccessibleName("Positions at settlement");
+    await expect(page.locator(".plant.own")).toHaveCount(0);
+    expect(await page.evaluate(() => window.gardenStates.some((s) => s.win))).toBe(false);
+  });
+
+  test("FINAL-07 next line fits the ticket and matches the guide", async ({ page }) => {
+    await page.goto("/?fake=result");
+    await play(page);
+    await expect(page.locator(".result")).toContainText("The line was 13.0.");
+    await expect(page.locator(".linePrice")).toHaveText("Est. next line 4.5 bp");
+    await checkBoxes(page);
+    expect(
+      await page
+        .locator(".linePrice")
+        .evaluate(
+          (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+        ),
+    ).toBe(true);
+    await page.locator("header .menu:visible,header .wide:visible").first().click();
+    await expect(page.locator("#guide")).toContainText("Estimated next line · 4.5 bp");
+    await expect(page.locator("#guide")).toContainText("positions held at settlement");
+    await page.keyboard.press("Escape");
+    await page.locator(".order.storm").click();
+    await expect(page.locator(".phase")).toHaveText("Trading open");
+    await expect(page.locator(".linePrice")).toHaveText("4.5 bp pays 0.50 each");
+  });
+
+  test("FINAL-08 sequential total keeps both immediate sale prices", async ({ page }) => {
+    await page.goto("/?fake=dual");
+    await play(page);
+    await page.getByRole("button", { name: "250", exact: true }).click();
+    await page.locator(".order.storm").click();
+    await page.locator(".order.calm").click();
+    await expect(page.locator(".holding b")).toContainText("480.19 DEW");
+    await expect(page.locator(".holding")).toContainText("P&L −19.80");
+    await expect(page.locator(".sale button")).toHaveCount(2);
+    await checkBoxes(page);
+    await page.locator(".sale button").first().click();
+    await page.locator(".sale button").last().click();
+    await expect(page.locator(".balance")).toHaveText("980.19 DEW");
+  });
+
+  test("FINAL-09 open rankings switch to settled P&L with the result", async ({ page }) => {
+    await page.goto("/?fake=loss#leaderboard");
+    const board = page.locator("#leaderboard");
+    await expect(board.locator("thead")).toContainText("P&L at pool price");
+    await expect(board).toContainText("Storm paid", { timeout: 8000 });
+    await expect(board.locator("thead")).toContainText("Settled P&L");
+    await expect(board.locator("tr").filter({ hasText: "you" }).locator("td.loss")).toBeVisible();
+  });
+
+  test("FINAL-15 unidentified owners stay pending through roster recovery", async ({ page }) => {
+    await page.goto("/?fake=recovering#leaderboard");
+    await expect(page.locator("#leaderboard tbody")).toContainText("Checking…");
+    await expect(page.locator(".plant b").first()).toHaveText("Checking…");
+    await expect(page.locator("#leaderboard tbody")).toContainText("Aster · bot");
+    await expect(page.locator(".plant b").first()).toContainText("· bot");
+  });
+});

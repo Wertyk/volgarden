@@ -118,7 +118,7 @@ function Totals({ records }: { records: Verified[] }) {
         <dd>{slots(median(latency))}</dd>
       </div>
       <div>
-        <dt>Player trading fees</dt>
+        <dt>Trading fees, bots included</dt>
         <dd>{units(dew, 6)}&nbsp;DEW</dd>
       </div>
       <div>
@@ -366,8 +366,8 @@ export function Proof({ records }: { records: Evidence[] }) {
           <em>Replay it.</em>
         </h1>
         <p className="proof-intro">
-          One Python file downloads a season from the rollup and recomputes every price reading, the
-          bell and every payout. It takes about half a minute.
+          The script replays the recorded oracle prices and recomputes returns, the bell and the
+          payouts. It takes about half a minute.
         </p>
       </Scene>
       <main>

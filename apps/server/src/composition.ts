@@ -100,6 +100,7 @@ export async function compose(
   const live = new Live(
     (count) => garden.visitors(count),
     () => garden.labels(),
+    () => garden.botsReady,
   );
   const loop = new MarketLoop(feed, (snapshot) => observed.step(garden, snapshot), log);
   let healthBalance: Promise<string | null> | undefined;

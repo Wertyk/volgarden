@@ -2,7 +2,7 @@ import type { Connection, Snapshot } from "@volgarden/application";
 import { type MarketView, type PlayerView, SEASON_SECONDS } from "@volgarden/domain";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { compose, recorded } from "./composition";
-import { type Observation, observe } from "./model";
+import { type Observation, observe, tradingEnded } from "./model";
 import type { Device, Session } from "./session";
 
 // Let the keeper go first. Only fresh rollup time can establish that the grace
@@ -59,6 +59,7 @@ export function useFeed() {
     let chainNow: bigint | undefined;
     let players: PlayerView[] = [];
     let scanFailed = false;
+    let finalScan = false;
     let generation = 0;
     let epoch: number | undefined;
     let lastScan = 0;
@@ -75,10 +76,12 @@ export function useFeed() {
     let unsubscribe = () => {};
     let timer: ReturnType<typeof setTimeout>;
     let dirty = false;
+    let roster = "";
     const scan = async (session: Session) => {
       if (polling || status !== "online" || !tape.current) return;
       const season = tape.current.market.seasonId;
-      if (tape.current.market.phase === "idle" && players.length) return;
+      const afterClose = tradingEnded(tape.current.market);
+      if (tape.current.market.phase === "idle" && finalScan) return;
       lastPoll = Date.now();
       const started = generation;
       polling = true;
@@ -91,7 +94,9 @@ export function useFeed() {
           season === tape.current?.market.seasonId &&
           status === "online"
         ) {
-          if (tape.current.market.phase !== "idle" || !players.length) players = list;
+          if (!afterClose && tradingEnded(tape.current.market)) return;
+          players = list;
+          finalScan = afterClose;
           const now = Date.now();
           if (lastScan && now - lastScan > 3500) generation++;
           lastScan = now;
@@ -109,6 +114,11 @@ export function useFeed() {
     const update = () => {
       if (!current || !tape.current) return;
       const now = Date.now();
+      const labels = `${current.botsReady}-${current.bots.length}`;
+      if (roster !== labels) {
+        roster = labels;
+        dirty = true;
+      }
       const frozen =
         current.mode !== "recorded" && !!received && (status !== "online" || now - received > 3500);
       const age = Math.max(0, Math.floor((now - received) / 1000));
@@ -152,6 +162,12 @@ export function useFeed() {
         (market.seasonId !== last.seasonId || market.seasonSamples < last.seasonSamples)
       ) {
         if (last.phase !== "idle" || market.seasonId !== last.seasonId + 1n) interrupt();
+        finalScan = false;
+        players = [];
+        lastPoll = 0;
+      }
+      // Never promote a scan started while trading to a settlement snapshot.
+      if (last?.phase !== "idle" && market.phase === "idle" && !finalScan) {
         players = [];
         lastPoll = 0;
       }

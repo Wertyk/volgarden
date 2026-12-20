@@ -1,3 +1,2 @@
 !.env.example
 dist/
-spending.sqlite*

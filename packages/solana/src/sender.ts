@@ -11,6 +11,7 @@ import {
   GameError,
   type Pending,
   retryRead,
+  type TradeGuard,
   type TxStatus,
   waitFor,
 } from "@volgarden/application";
@@ -99,6 +100,7 @@ export class TransactionSender {
     instructions: readonly Instruction[],
     beforeSend?: BeforeSend,
     withdrawalHashes?: readonly string[],
+    checkTrade?: TradeGuard,
   ) {
     const deadline = Date.now() + this.timeoutMs;
     const controller = new AbortController();
@@ -110,9 +112,14 @@ export class TransactionSender {
         const lifetime = await (withdrawalHashes
           ? this.withdrawalLifetime(withdrawalHashes)
           : this.warm());
+        if (checkTrade) await checkTrade();
         const signed = await signInstructions(payer, instructions, lifetime);
         const id = getSignatureFromTransaction(signed);
-        if (signal.aborted || Date.now() >= deadline) throw Error("Transaction timed out");
+        if (signal.aborted || Date.now() >= deadline) {
+          // A suspended trade can expire during signing, before any send.
+          if (checkTrade) await checkTrade();
+          throw Error("Transaction timed out");
+        }
         // Identical instructions under one cached blockhash have identical signatures.
         if (this.recent.has(id)) {
           this.cache = undefined;
@@ -120,7 +127,15 @@ export class TransactionSender {
           continue;
         }
         this.recent.set(id, Date.now() + 60000);
-        await beforeSend?.({ signature: id, ...lifetime });
+        try {
+          await beforeSend?.({ signature: id, ...lifetime });
+          if (checkTrade) await checkTrade();
+          if (signal.aborted || Date.now() >= deadline) throw Error("Transaction timed out");
+        } catch (error) {
+          // No broadcast was attempted. A fresh click can reuse this blockhash.
+          this.recent.delete(id);
+          throw error;
+        }
         const sent = await this.rpc
           .sendTransaction(getBase64EncodedWireTransaction(signed), {
             encoding: "base64",

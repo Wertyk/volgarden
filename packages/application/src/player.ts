@@ -4,6 +4,7 @@ import {
   type MarketView,
   type PlayerView,
   PPM,
+  phaseAt,
   quoteBuy,
   quoteSell,
   type Side,
@@ -118,6 +119,8 @@ const messages: Record<string, string> = {
   FeeConsumesTrade: "The fee would use the whole trade.",
   Overflow: "This trade is too large.",
   InvalidSlippage: "Choose a price tolerance from 0% to 100%.",
+  OrderExpired: "Order expired. Check the price and try again.",
+  MarketUnavailable: "Couldn’t check the market. Order not sent.",
   SeasonChanged: "The season changed. Check the new price.",
 };
 export function refusalMessage(code: string) {
@@ -147,8 +150,15 @@ export class PlaceTrade {
     if (slippagePpm < 0n || slippagePpm > PPM) return refused("InvalidSlippage");
     const { store, clock, actions } = this.game;
     const { kind, amount, side } = intent;
+    const clicked = clock.nowMs();
+    const checkTime = () => {
+      this.game.signal?.throwIfAborted();
+      const elapsed = clock.nowMs() - clicked;
+      if (elapsed < 0 || elapsed > 5000) throw new GameError("OrderExpired");
+    };
     try {
       const { market, player } = await retryRead(clock, () => store.tradeState(owner));
+      checkTime();
       if (canTrade && !canTrade(market)) return refused("SeasonChanged");
       const quote = (kind === "buy" ? quoteBuy : quoteSell)(
         market,
@@ -162,8 +172,28 @@ export class PlaceTrade {
       if (minOut < 0n) return refused("InvalidSlippage");
       if (quote.out < minOut)
         return { ...refused("Slippage"), message: "The price moved. Check the new price." };
-      this.game.signal?.throwIfAborted();
-      const fill = await actions[kind](owner, side, amount, minOut);
+      const check = async () => {
+        checkTime();
+        const { market: fresh } = await store.tradeState(owner).catch(() => {
+          checkTime();
+          throw new GameError("MarketUnavailable");
+        });
+        checkTime();
+        const season = fresh.phase === "idle" ? fresh.seasonId + 1n : fresh.seasonId;
+        if (season !== quote.seasonId || (canTrade && !canTrade(fresh)))
+          throw new GameError("SeasonChanged");
+        const { phase } = phaseAt(fresh, this.time.now(fresh, clock));
+        if (phase !== "trading" && !(kind === "buy" && phase === "idle"))
+          throw new GameError("TradingClosed");
+      };
+      const fill = await actions[kind](owner, side, amount, minOut, check);
+      if (fill.seasonId !== quote.seasonId)
+        return {
+          ok: false as const,
+          error: "UnexpectedSeason",
+          message: `${kind === "buy" ? "Buy" : "Sale"} confirmed in season ${fill.seasonId}, quoted for ${quote.seasonId}.`,
+          fill,
+        };
       return { ok: true as const, ...fill, minOut, quote };
     } catch (error) {
       if (error instanceof GameError) return refused(error.code);

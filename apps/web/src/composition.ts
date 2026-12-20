@@ -59,8 +59,15 @@ export async function connect(origin = ""): Promise<Session> {
       }
     }
   });
-  return {
+  events?.addEventListener("botsReady", (event) => {
+    session.botsReady = event.data === "true";
+  });
+  events?.addEventListener("error", () => {
+    session.botsReady = false;
+  });
+  const session: Session = {
     mode: "live",
+    botsReady: raw.botsReady === true && !!events,
     feedAddress: config.feed,
     time: new ChainTime(),
     clock: systemClock,
@@ -107,7 +114,7 @@ export async function connect(origin = ""): Promise<Session> {
       // the sender's last hook before broadcasting any rollup instruction.
       const { rollup } = actions.senders;
       const send = rollup.send.bind(rollup);
-      rollup.send = (payer, instructions, save, hashes) =>
+      rollup.send = (payer, instructions, save, hashes, checkTrade) =>
         send(
           payer,
           instructions,
@@ -117,6 +124,7 @@ export async function connect(origin = ""): Promise<Session> {
             signal.throwIfAborted();
           },
           hashes,
+          checkTrade,
         );
       return {
         owner: signer.address,
@@ -131,6 +139,7 @@ export async function connect(origin = ""): Promise<Session> {
       events?.close();
     },
   };
+  return session;
 }
 
 export async function compose(): Promise<Session> {

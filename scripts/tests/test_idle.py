@@ -13,6 +13,7 @@ from unittest.mock import patch
 from test_verify import MARKET, recording, v
 
 IDENTITY = "GxYi77nbcxe1jgiiy89jcQjS2VPs6RCqYLJGdoQYWc5Z"
+CALLBACK = "Gc5EMYPcPXhd2dP2zHY5w9yqAUqjtkj5DP66NxwbCVwE"
 
 
 def player(owner):
@@ -57,6 +58,8 @@ def transaction(slot, events):
     keys = [owner if name == "Traded" else "payer", MARKET, player(owner), v.PROGRAM]
     if kind == "ring_bell":
         keys.append(IDENTITY)
+    if kind == "on_bell":
+        keys[0] = CALLBACK
     ix = dict(programIdIndex=3, accounts=accounts, data=v.base58(v.discriminator("global:" + kind) + args))
     message = dict(accountKeys=keys, instructions=[ix])
     logs = [f"Program {v.PROGRAM} invoke [1]", *map(encode, events), f"Program {v.PROGRAM} success"]
@@ -80,6 +83,7 @@ class Rollup:
         self.skew = 0
         self.missing_time = False
         self.downloads = []
+        self.edits = {}
         self.indexes = Counter()
         self.requests = 0
         self.seconds = 0
@@ -120,6 +124,12 @@ class Rollup:
                          settled["storm_ppm"], settled["v"], settled["k"], 0,
                          settled["bell"], settled["void"], reason)
 
+    def transaction(self, slot):
+        tx = transaction(slot, self.events.get(slot, []))
+        if slot in self.edits:
+            self.edits[slot](tx["transaction"]["message"])
+        return tx
+
     def signatures(self, address, options):
         self.indexes[address] += 1
         limit = options["limit"]
@@ -128,11 +138,9 @@ class Rollup:
         if address == MARKET:
             top = (before - 1) // 10 * 10
             slots.extend(range(top, max(0, top - 10 * limit), -10))
-        elif address == IDENTITY:
-            slots = [s for s in slots if self.events[s][-1]["name"] == "BellRequested"
-                     or self.events[s][-1].get("void_reason") == 1]
         else:
-            slots = [s for s in slots if any(player(e.get("owner", "")) == address for e in self.events[s])]
+            slots = [s for s in set(slots).union(self.edits) if s < before
+                     and address in self.transaction(s)["transaction"]["message"]["accountKeys"]]
         return [dict(signature=str(s), slot=s, err=None, blockTime=None if self.missing_time else s // 100)
                 for s in sorted(slots, reverse=True)[:limit]]
 
@@ -154,7 +162,7 @@ class Rollup:
         elif method == "getTransaction":
             slot = int(params[0])
             self.downloads.append(slot)
-            result = transaction(slot, self.events.get(slot, []))
+            result = self.transaction(slot)
         else:
             raise AssertionError(method)
         return dict(id=call["id"], result=result)
@@ -255,7 +263,7 @@ class GridTests(unittest.TestCase):
                 self.assertLess(rpc.fetched, 2500)
 
 
-class IdleTests(unittest.TestCase):
+class CliCase(unittest.TestCase):
     def check(self, rpc, *args, status=0, budget=60):
         with tempfile.TemporaryDirectory() as folder, patch.object(
             v.tempfile, "gettempdir", return_value=folder
@@ -272,6 +280,8 @@ class IdleTests(unittest.TestCase):
             self.assertNotIn("VERIFIED", out.getvalue())
         return out.getvalue()
 
+
+class IdleTests(CliCase):
     def test_ten_idle_hours(self):
         rpc = Rollup()
         self.check(rpc, "--last", "1")

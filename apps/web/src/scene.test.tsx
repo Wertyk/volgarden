@@ -266,3 +266,27 @@ it("keeps the moon and its rays under the trace and between the readings", () =>
     }
   }
 });
+
+it.each([true, false])(
+  "FINAL-06 reconciles an empty account with the full payout (harvest %s)",
+  async (harvest) => {
+    const { market } = await fakeSession("result").feed.snapshot();
+    const settled = { ...market, results: [{ ...market.results[0], stormPpm: 800000n }] };
+    const open = {
+      ...emptyPlayer("owner"),
+      seasonId: 1n,
+      storm: 441787148n,
+      invested: 250n * SHARE,
+      proceeds: 1000000n,
+    };
+    const view = (p: typeof open) => (
+      <Scene m={settled} players={[p]} owner={open.owner} mode="result" celebrate />
+    );
+    const { rerender } = render(view(open));
+    expect(screen.getByRole("button", { name: /you · Storm · 353.42/ })).toBeTruthy();
+    rerender(
+      view({ ...open, storm: 0n, proceeds: open.proceeds + (harvest ? 353429718n : 240099999n) }),
+    );
+    expect(!!screen.queryByRole("button", { name: /you · Storm/ })).toBe(harvest);
+  },
+);

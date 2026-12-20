@@ -62,7 +62,13 @@ it("protects the full displayed buy and sell outputs even if the fresh quote imp
     market: { ...market, stormReserve: market.stormReserve + 500n * SHARE },
   });
   await click(/It will shake/);
-  expect(buy).toHaveBeenCalledWith(owner, "storm", stake, (shown.out * 99n) / 100n);
+  expect(buy).toHaveBeenCalledWith(
+    owner,
+    "storm",
+    stake,
+    (shown.out * 99n) / 100n,
+    expect.any(Function),
+  );
   await advance(300);
   const state = await store.tradeState(owner);
   const shares = state.player.storm;
@@ -74,7 +80,13 @@ it("protects the full displayed buy and sell outputs even if the fresh quote imp
     market: { ...state.market, stormReserve: state.market.stormReserve - 500n * SHARE },
   });
   await click(/Sell ·/);
-  expect(sell).toHaveBeenCalledWith(owner, "storm", shares, (sale.out * 99n) / 100n);
+  expect(sell).toHaveBeenCalledWith(
+    owner,
+    "storm",
+    shares,
+    (sale.out * 99n) / 100n,
+    expect.any(Function),
+  );
 });
 
 it("refreshes the on-screen quote when the displayed minimum stops submission", async () => {
@@ -767,7 +779,13 @@ it("M3-05 includes the old season harvest in Max and cash out", async () => {
   expect(document.querySelector(".holding")?.textContent).toMatch(/season 1/i);
   await click("Max");
   await click(/It will shake/);
-  expect(buy).toHaveBeenCalledWith(owner, "storm", 7374747n, expect.any(BigInt));
+  expect(buy).toHaveBeenCalledWith(
+    owner,
+    "storm",
+    7374747n,
+    expect.any(BigInt),
+    expect.any(Function),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Take your DEW home" }));
   fireEvent.change(screen.getByLabelText("Solana address"), { target: { value: destination } });
   fireEvent.change(screen.getByPlaceholderText("Available 7.374747"), {
@@ -1092,4 +1110,188 @@ it("removes only the sold plant after a confirmed full sale while the player rea
   expect(pending).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button", { name: /you · Storm/ })).toBeNull();
   expect(screen.getByRole("button", { name: /you · Calm/ })).toBeTruthy();
+});
+
+it("FINAL-04 identifies a confirmed buy in a different season even with a delayed feed", async () => {
+  const { actions, show } = await setup();
+  vi.spyOn(actions, "buy").mockResolvedValue({
+    signature: "late",
+    seasonId: 2n,
+    out: 19504892n,
+    fee: 200000n,
+  });
+  await show();
+  await click(/It will shake/);
+  expect(screen.getByRole("alert").textContent).toContain("Buy confirmed in season 2");
+  expect(document.querySelector(".plant.own")).toBeNull();
+});
+
+it("FINAL-05 shows the paid transfer and retries only the return after sponsor depletion", async () => {
+  const { actions, show } = await setup();
+  vi.spyOn(actions, "rejoin").mockRejectedValueOnce(
+    new GameError("sponsor", "The sponsor is out of SOL. Try again later."),
+  );
+  const pay = vi.spyOn(actions, "withdraw");
+  await show();
+  await requestCash();
+  expect(screen.getByText(/123.45 DEW sent/)).toBeTruthy();
+  expect(screen.getByText(/Return pending/)).toBeTruthy();
+  await click("Retry return");
+  expect(pay).toHaveBeenCalledOnce();
+  expect(screen.getByText("876.55 DEW")).toBeTruthy();
+});
+
+const stormPosition = (owner: string) => ({
+  ...emptyPlayer(owner),
+  seasonId: 1n,
+  storm: 441787148n,
+  invested: 250n * SHARE,
+  balance: 750n * SHARE,
+});
+
+it("FINAL-06 drops pre-close plants on reconnect to settlement after a last-second sale", async () => {
+  const { session, owner, store, show } = await setup();
+  const live = sample(890);
+  const publish = stream(session, live);
+  const open = stormPosition(owner);
+  const sold = { ...open, storm: 0n, proceeds: 240099999n, balance: 990099999n };
+  vi.spyOn(store, "locate").mockResolvedValue({ where: "rollup", player: open });
+  const scans = vi
+    .spyOn(session, "positions")
+    .mockResolvedValueOnce([open, stormPosition("neighbor")])
+    .mockResolvedValue([]);
+  const { market } = await fakeSession("result").feed.snapshot();
+  const settled = { ...market, results: [{ ...market.results[0], stormPpm: 800000n }] };
+  const read = Promise.withResolvers<{ market: MarketView; player: typeof open }>();
+  vi.spyOn(store, "tradeState").mockReturnValue(read.promise);
+  await show();
+  await advance(300);
+  expect(document.querySelectorAll(".plant")).toHaveLength(2);
+  await publish(live, false);
+  await publish(settled);
+  await advance(500);
+  expect(document.querySelectorAll(".plant")).toHaveLength(0);
+  expect(screen.queryByText(/Your payout/)).toBeNull();
+  read.resolve({ market: settled, player: sold });
+  await advance(2200);
+  expect(screen.getByText("Your season · −9.90 DEW")).toBeTruthy();
+  expect(document.querySelectorAll(".plant")).toHaveLength(0);
+  expect(scans.mock.calls.length).toBeGreaterThan(1);
+});
+
+it("FINAL-07 keeps the old line on the result and estimates the next line on ticket and guide", async () => {
+  const { session, show } = await setup();
+  const { market } = await fakeSession("result").feed.snapshot();
+  const idle = {
+    ...market,
+    seasonId: 495n,
+    results: [{ ...market.results[0], seasonId: 495n, strike: 2401027093n }],
+    meter: { ...market.meter, rate: 1724377935n },
+  };
+  stream(session, idle);
+  await show();
+  expect(document.querySelector(".result")?.textContent).toContain("line was 5.4");
+  expect(document.querySelector(".linePrice")?.textContent).toMatch(/Est.*next line.*4.5 bp/i);
+  expect(document.querySelector("#guide")?.textContent).toContain("4.5 bp");
+  expect(document.querySelector("#guide")?.textContent).not.toContain("5.4 bp");
+  expect(screen.getAllByText(/Opens season 496/)).toHaveLength(2);
+});
+
+it("FINAL-09 replaces pool P&L immediately when the same season settles", async () => {
+  const { session, owner, store, show } = await setup();
+  const m = sample(890);
+  const publish = stream(session, { ...m, stormReserve: 803212852n, calmReserve: 1245000000n });
+  const player = stormPosition(owner);
+  const scan = vi.spyOn(store, "leaderboard").mockResolvedValue([player]);
+  await show();
+  await openRankings();
+  expect(screen.getByText("+18.53")).toBeTruthy();
+  const { market } = await fakeSession("result").feed.snapshot();
+  const next = Promise.withResolvers<(typeof player)[]>();
+  scan.mockReturnValueOnce(next.promise);
+  await publish({ ...market, results: [{ ...market.results[0], stormPpm: 200000n }] });
+  expect(screen.getByText(/Storm paid 0.20/)).toBeTruthy();
+  expect(screen.queryByText("+18.53")).toBeNull();
+  expect(scan).toHaveBeenCalledTimes(2);
+  next.resolve([player]);
+  await advance(0);
+  expect(screen.getByText("−161.64")).toBeTruthy();
+  expect(screen.getByText(/Settled P&L/)).toBeTruthy();
+});
+
+it("FINAL-15 keeps replacement owners unclassified until recovery and refreshes open rankings", async () => {
+  const { session, store, show } = await setup();
+  session.botsReady = false;
+  session.bots = [];
+  const bot = stormPosition("9kQ29replacement");
+  vi.spyOn(session, "positions").mockResolvedValue([bot]);
+  const scan = vi.spyOn(store, "leaderboard").mockResolvedValue([bot]);
+  await show();
+  await advance(300);
+  await openRankings();
+  expect(document.querySelector(".plant b")?.textContent).toBe("Checking…");
+  expect(screen.getByText("Checking…", { selector: "td" })).toBeTruthy();
+  session.bots.push({ owner: bot.owner, name: "Contrarian" });
+  session.botsReady = true;
+  await advance(300);
+  expect(screen.getByText("Contrarian · bot", { selector: "td" })).toBeTruthy();
+  expect(document.querySelector(".plant b")?.textContent).toBe("Contrarian · bot");
+  expect(scan).toHaveBeenCalledTimes(2);
+});
+
+it("FINAL-15 marks unknown owners pending on a lost roster stream until the next complete update", async () => {
+  const config = await createConfig({ admin: SYSTEM_PROGRAM });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ ...config, bots: [], botsReady: false }),
+  );
+  const events = new EventTarget();
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      addEventListener = events.addEventListener.bind(events);
+      close() {}
+    },
+  );
+  try {
+    const live = await composition.connect();
+    expect(live.botsReady).toBe(false);
+    events.dispatchEvent(
+      new MessageEvent("bots", {
+        data: JSON.stringify([{ owner: "replacement", name: "Breeze" }]),
+      }),
+    );
+    expect(live.bots).toContainEqual({ owner: "replacement", name: "Breeze" });
+    events.dispatchEvent(new MessageEvent("botsReady", { data: "true" }));
+    expect(live.botsReady).toBe(true);
+    events.dispatchEvent(new Event("error"));
+    expect(live.botsReady).toBe(false);
+    live.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("FINAL-05 stops automatic return retries on a persistent outage after payment", async () => {
+  const { actions, show } = await setup();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ error: "network" }, { status: 503 }),
+  );
+  const offline = async () => {
+    await post("rejoin", { transaction: "packet" });
+  };
+  const rejoin = vi
+    .spyOn(actions, "rejoin")
+    .mockImplementationOnce(offline)
+    .mockImplementationOnce(offline);
+  const withdraw = vi.spyOn(actions, "withdraw");
+  await show();
+  await requestCash();
+  await advance(5000);
+  expect(screen.getByText(/Return pending/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry return" })).toBeTruthy();
+  await advance(5000);
+  expect(rejoin).toHaveBeenCalledTimes(2);
+  await click("Retry return");
+  expect(withdraw).toHaveBeenCalledOnce();
+  expect(screen.getByText("876.55 DEW")).toBeTruthy();
 });

@@ -60,6 +60,7 @@ it("keeps all three secrets out of public configuration, response headers, error
   const service = await compose(env, (event) => output.push(event), ":memory:");
   const res = await service.app.request("/api/config");
   const data = await res.text();
+  expect(JSON.parse(data).botsReady).toBe(false);
   const bots = JSON.parse(data).bots as { owner: string }[];
   expect(new Set(bots.map((b) => b.owner)).size).toBe(4);
   const invalid = await service.app.request("/api/join", {

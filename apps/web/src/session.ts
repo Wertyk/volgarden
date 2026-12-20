@@ -40,6 +40,7 @@ export interface Label {
   program: string;
   market: string;
   bots: { owner: string; name: string }[];
+  botsReady?: boolean;
 }
 export interface Session extends Label {
   mode: "live" | "recorded" | "practice";
@@ -55,6 +56,18 @@ export interface Session extends Label {
     sent?: (link: TransactionLink) => void,
   ) => Promise<Device | undefined>;
   close: () => void;
+}
+export function ownerLabel(
+  session: Session | undefined,
+  address: string,
+  owner: string | undefined,
+  length: number,
+) {
+  const bot = session?.bots.find((b) => b.owner === address);
+  if (bot) return `${bot.name} · bot`;
+  if (address === owner) return "you";
+  if (session?.botsReady === false) return "Checking…";
+  return `${address.slice(0, length)}…`;
 }
 export class Notice extends Error {}
 export class RetryNotice extends Notice {

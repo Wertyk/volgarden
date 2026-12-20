@@ -22,12 +22,20 @@ interface Step {
 const current = new AsyncLocalStorage<Step>();
 
 export class RollupSender extends TransactionSender {
-  override send(...[payer, instructions, save]: Parameters<TransactionSender["send"]>) {
+  override send(
+    ...[payer, instructions, save, hashes, checkTrade]: Parameters<TransactionSender["send"]>
+  ) {
     const step = current.getStore();
-    return super.send(payer, instructions, async (tx) => {
-      await save?.(tx);
-      if (step) step.signature = tx.signature;
-    });
+    return super.send(
+      payer,
+      instructions,
+      async (tx) => {
+        await save?.(tx);
+        if (step) step.signature = tx.signature;
+      },
+      hashes,
+      checkTrade,
+    );
   }
 }
 

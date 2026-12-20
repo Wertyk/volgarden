@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,6 +25,28 @@ import {
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { player } from "../../../packages/domain/test/fixtures";
+
+it("FINAL-17 excludes the local sponsor database and sidecars from any working directory", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "volgarden-ignore-"));
+  try {
+    await copyFile(new URL("../../../.gitignore", import.meta.url), join(cwd, ".gitignore"));
+    execFileSync("git", ["init", "--quiet"], { cwd });
+    const files = [
+      "spending.sqlite",
+      "spending.sqlite-wal",
+      "apps/server/spending.sqlite-shm",
+      "data/spending.sqlite-journal",
+    ];
+    const ignored = execFileSync(
+      "git",
+      ["-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", ...files],
+      { cwd, encoding: "utf8" },
+    );
+    expect(ignored.trim().split("\n")).toEqual(files);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
 
 async function listen(server: Server) {
   server.listen(0, "127.0.0.1");

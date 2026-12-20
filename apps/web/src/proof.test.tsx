@@ -176,3 +176,19 @@ it("keeps labelled gaps, VRF and payout visible on phones", () => {
     style.remove();
   }
 });
+
+it("FINAL-12 distinguishes the recorded prices from the calculations and lists report trust", () => {
+  const record = season(496, [1, 11]);
+  record.trust.push("Opening rate, fee, memory, multiplier and seed");
+  render(<Proof records={[record]} />);
+  expect(document.querySelector(".proof-intro")?.textContent).toContain(
+    "replays the recorded oracle prices and recomputes returns, the bell and the payouts",
+  );
+  expect(screen.getByText(record.trust[1])).toBeTruthy();
+});
+it("FINAL-15 includes bot fees in the trading total label", () => {
+  render(<Proof records={[season(496, [1, 11])]} />);
+  expect(screen.getByText("Trading fees, bots included").nextElementSibling?.textContent).toBe(
+    "0.200001\u00a0DEW",
+  );
+});

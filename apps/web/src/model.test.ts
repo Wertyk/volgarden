@@ -1,5 +1,5 @@
 import { CashOut, JoinGame } from "@volgarden/application";
-import { PPM, SHARE } from "@volgarden/domain";
+import { PPM, quoteBuy, SHARE, sigmaBps } from "@volgarden/domain";
 import { describe, expect, it, vi } from "vitest";
 import { deflection, drawingSecond, drawStrip, stormStrength } from "./drawing";
 import { fakeSession, sample } from "./fake";
@@ -10,6 +10,7 @@ import {
   emptyPlayer,
   format,
   hints,
+  holding,
   observe,
   plate,
   shareResult,
@@ -349,4 +350,52 @@ it("retains live detail when the next snapshot includes ticks after the season",
   expect(end.changes).toBeLessThanOrEqual(live.changes + 25n);
   expect(end.exact).toBe(false);
   expect(observe(end, final).points).toEqual(end.points);
+});
+
+it("FINAL-08 values two 250 DEW buys as sequential sales but quotes buttons independently", () => {
+  const base = sample(100);
+  let market = {
+    ...base,
+    stormReserve: 1000n * SHARE,
+    calmReserve: 1000n * SHARE,
+    collateral: 1000n * SHARE,
+    config: { ...base.config, feePpm: 20000n },
+  };
+  let player = emptyPlayer("owner");
+  for (const side of ["storm", "calm"] as const) {
+    const q = quoteBuy(market, player, market.lastAt, side, 250n * SHARE);
+    if (!q.ok) throw Error(q.error);
+    market = { ...market, ...q };
+    player = {
+      ...player,
+      seasonId: q.seasonId,
+      [side]: q.out,
+      balance: player.balance - 250n * SHARE,
+      invested: player.invested + 250n * SHARE,
+    };
+  }
+  expect([player.storm, player.calm]).toEqual([441787148n, 535995287n]);
+  const position = holding(market, player);
+  expect(position.sells.reduce((sum, { quote }) => sum + (quote.ok ? quote.out : 0n), 0n)).toBe(
+    423079360n,
+  );
+  expect(position.value).toBe(480199998n);
+  expect(position.profit).toBe(-19800002n);
+});
+
+it("FINAL-07 tracks quoteBuy through the pending second and the opening multiplier", async () => {
+  const { market } = await fakeSession("result").feed.snapshot();
+  const idle = {
+    ...market,
+    config: { ...market.config, strikeMulPpm: 1300000n },
+    meter: { ...market.meter, n: 1, secondSum: 9000000000n },
+  };
+  const line = plate(idle).line;
+  for (const now of [idle.lastAt, idle.lastAt + 1n]) {
+    const quote = quoteBuy(idle, emptyPlayer("buyer"), now, "storm", 10n * SHARE);
+    if (!quote.ok) throw Error(quote.error);
+    expect(plate(idle, now).ticketLine).toBe(sigmaBps(quote.strike));
+    expect(plate(idle, now).line).toBe(line);
+  }
+  expect(plate(idle).ticketLine).not.toBe(plate(idle, idle.lastAt + 1n).ticketLine);
 });
