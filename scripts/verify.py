@@ -39,9 +39,9 @@ CALLBACK_IDENTITY = "Gc5EMYPcPXhd2dP2zHY5w9yqAUqjtkj5DP66NxwbCVwE"
 DEFAULT_MARKET = "CQ6Hen1nt3LhdYQCcWL9nrSuv3Vxx44P7Hiwa8WHzyrt"
 DEFAULT_RPC = "https://devnet-eu.magicblock.app"
 TRUST = ["Rollup transaction history and account state",
-         "Replays recorded oracle prices and publication times without fetching them from the oracle",
+         "Oracle prices and publication times as the program logged them",
          "The program’s VRF signature check",
-         "Opening event’s background rate, pool deposit, fee, memory (rate window) and strike factor"]
+         "What the season opened with: pool deposit, fee, memory, strike factor and background rate"]
 PPM = 1_000_000
 BATCH = 25
 SLOTS_PER_SECOND = 100

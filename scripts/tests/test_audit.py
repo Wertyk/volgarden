@@ -124,10 +124,13 @@ class AuditTests(CliCase):
 
     def test_discloses_opening_inputs_and_recorded_prices(self):
         output = self.check(Rollup(idle=2), "--season", "1")
-        trust = output.splitlines()[0].lower()
-        for field in ("opening", "background rate", "pool deposit", "fee", "memory", "factor",
-                      "recorded", "oracle", "publication", "fetch"):
-            self.assertIn(field, trust)
+        self.assertEqual(
+            output.splitlines()[0],
+            "Trust: Rollup transaction history and account state · "
+            "Oracle prices and publication times as the program logged them · "
+            "The program’s VRF signature check · "
+            "What the season opened with: pool deposit, fee, memory, strike factor and background rate",
+        )
 
     def test_silent_live_callback_with_no_index_time(self):
         for slot, status in ((450001, 0), (750001, 2)):

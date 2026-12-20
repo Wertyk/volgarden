@@ -39,9 +39,11 @@ The scene uses one visible canvas. Clouds and terrain are cached at twelve stren
 
 During a live draw, the sweep follows the meter. If the page saw the season live and receives the result within 15 seconds of the end by chain time, the screen flashes once for 280 ms and a bolt stays for three seconds. A short disconnect preserves that window. A replay, a previously settled season or reduced motion shows only the final mark. Hidden tabs stop the frame loop.
 
-After a witnessed bell, a positive season result sheds petals from your Storm flowers and opens flowers on your Calm cactus, according to the sides you still hold. Reduced motion shows the final state immediately. The garden preserves open positions at settlement until the next season starts. Your balance and result continue to reflect collections.
+After a witnessed bell, a positive season result sheds petals from your Storm flowers and opens flowers on your Calm cactus, according to the sides you still hold. Reduced motion shows the final state immediately. After settlement the garden shows the positions that were confirmed at settlement until the next season starts. Your balance and result continue to reflect collections. Between seasons the ticket estimates the next line, which moves until the first buy.
 
 Use `#guide`, `#leaderboard` or `#cash` to open a drawer tab. The balance opens Withdraw. Arrow keys move between tabs and Escape returns focus. Reloading during a withdrawal reopens its saved step. The read-only replay has no withdrawal controls.
+
+The leaderboard uses pool prices during a season and final payouts after it. While the server restores its list of bots, unknown owners are labelled Checking.
 
 Open `/proof` for the bundled checks. Select a season to copy its command and inspect its trust assumptions, RPC and addresses. The ledger displays ten checks at a time, including failed checks.
 
