@@ -147,7 +147,7 @@ it("preserves the failing keeper action, including the season of each unharveste
   await (await c.restart()).step(c.snapshot());
   expect(c.log.mock.calls.flat()).toEqual([
     { event: "keeper_retry", action: "ring", season_id: "1", reason: "BellTooEarly" },
-    { event: "keeper_retry", action: "void", season_id: "1", reason: "RPC -32005" },
+    { event: "keeper_retry", action: "void", season_id: "1", reason: "rpc_-32005" },
     { event: "keeper_retry", action: "repair", season_id: "3", reason: "timeout" },
     { event: "keeper_retry", action: "harvest", season_id: "2", reason: "NoPosition" },
   ]);
@@ -158,7 +158,13 @@ it("distinguishes bot join, trade lookup and trade refusal without logging the b
   const me = { ...player, owner: "Breeze" };
   c.store.locate.mockResolvedValue({ where: "missing" });
   c.join.mockRejectedValueOnce(Object.assign(Error("private"), { status: 429 }));
-  c.store.leaderboard.mockRejectedValueOnce(new TypeError("private")).mockResolvedValue([me]);
+  c.store.leaderboard
+    .mockRejectedValueOnce(
+      new TypeError("fetch failed", {
+        cause: Object.assign(Error("private"), { code: "ECONNRESET" }),
+      }),
+    )
+    .mockResolvedValue([me]);
   c.store.tradeState.mockResolvedValue({ market: c.snapshot().market, player: me });
   vi.mocked(c.actions.buy)
     .mockRejectedValueOnce(new GameError("Slippage"))
@@ -172,10 +178,36 @@ it("distinguishes bot join, trade lookup and trade refusal without logging the b
   c.advance(3n);
   await garden.step(c.snapshot());
   expect(c.log.mock.calls.flat()).toEqual([
-    { event: "bot_deferred", action: "join", season_id: "1", reason: "HTTP 429" },
-    { event: "bot_deferred", action: "trade", season_id: "1", reason: "TypeError" },
+    { event: "bot_deferred", action: "join", season_id: "1", reason: "http_429" },
+    { event: "bot_deferred", action: "trade", season_id: "1", reason: "network_ECONNRESET" },
     { event: "bot_deferred", action: "trade", season_id: "1", reason: "Slippage" },
     { event: "transaction_confirmed", action: "trade", season_id: "1", signature: "fill" },
+  ]);
+});
+it("keeps the class of errors between port calls in the bot and keeper steps", async () => {
+  const c = chain();
+  c.set({ openedAt: 220n, lastAt: 220n });
+  const broken = {
+    ...player,
+    get seasonId(): bigint {
+      throw new RangeError("private");
+    },
+  };
+  c.store.locate.mockResolvedValue({ where: "missing" });
+  c.store.leaderboard.mockResolvedValue([broken]);
+  const garden = await c.restart();
+  garden.visitors(1);
+  await garden.step(c.snapshot());
+  await garden.step(c.snapshot());
+  expect(c.log.mock.calls.flat()).toEqual([
+    { event: "step_failed", action: "step", season_id: "1", reason: "unexpected_RangeError" },
+  ]);
+  c.set({ phase: "idle", results: [result] });
+  c.store.openPositions = async () => [broken];
+  await garden.step(c.snapshot());
+  expect(c.log.mock.calls.flat()).toEqual([
+    { event: "step_failed", action: "step", season_id: "1", reason: "unexpected_RangeError" },
+    { event: "step_failed", action: "step", season_id: "1", reason: "unexpected_RangeError" },
   ]);
 });
 it.each(["live", "drawing"] as const)(
@@ -285,7 +317,10 @@ it("recovers from subscription silence, ignores late reads and drains a SIGTERM 
   const unsubscribe = vi.fn();
   let push: (snapshot: Snapshot) => void = () => {};
   const feed: MarketFeed = {
-    snapshot: vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue(c.snapshot()),
+    snapshot: vi
+      .fn()
+      .mockRejectedValueOnce(Error("RPC read timed out"))
+      .mockResolvedValue(c.snapshot()),
     subscribe: (fn) => {
       push = fn;
       return unsubscribe;
@@ -300,7 +335,7 @@ it("recovers from subscription silence, ignores late reads and drains a SIGTERM 
   expect(log).toHaveBeenCalledWith({
     event: "snapshot_failed",
     action: "snapshot",
-    reason: "Error",
+    reason: "timeout",
     season_id: null,
   });
   expect(loop.crankHealth()).toEqual({ crankAgeSeconds: 3, crankAgeSlots: "0" });

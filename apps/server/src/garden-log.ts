@@ -97,12 +97,12 @@ export function logGarden(actions: GameActions, store: PlayerStore, log: Log) {
     warn(_, context) {
       const step = current.getStore();
       if (step?.reported) return;
-      if (context) {
+      if (context && "action" in context) {
         log(
           failure("bot_deferred", context.action, context.seasonId, context.error, step?.signature),
         );
       } else {
-        log(failure("step_failed", "step", step?.seasonId, undefined));
+        log(failure("step_failed", "step", step?.seasonId, context?.error));
       }
     },
   };

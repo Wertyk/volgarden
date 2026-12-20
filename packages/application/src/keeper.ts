@@ -59,9 +59,9 @@ export class RunKeeper {
       else await actions.ringBell();
       this.bell.reset();
       return action;
-    } catch {
+    } catch (error) {
       this.bell.fail(clock.nowMs());
-      log.warn("Settlement failed. Retrying after a pause.");
+      log.warn("Settlement failed. Retrying after a pause.", { error });
       return "error";
     }
   }
@@ -77,9 +77,9 @@ export class RunKeeper {
           await actions.repairCrank();
           this.repair.reset();
           repaired = true;
-        } catch {
+        } catch (error) {
           this.repair.fail(clock.nowMs());
-          log.warn("Crank repair failed. Retrying after a pause.");
+          log.warn("Crank repair failed. Retrying after a pause.", { error });
         }
         urgent = this.urgent();
         if (urgent) return this.settle(urgent);
@@ -89,7 +89,7 @@ export class RunKeeper {
       return repaired ? "repair" : "idle";
     if (!this.harvest.ready(clock.nowMs())) return "backoff";
     let count = 0;
-    let failed = false;
+    let failure: { error: unknown } | undefined;
     try {
       const players = await store.openPositions();
       for (const player of players) {
@@ -105,18 +105,18 @@ export class RunKeeper {
         count++;
         try {
           await actions.harvest(player.owner);
-        } catch {
-          failed = true;
+        } catch (error) {
+          failure = { error };
         }
       }
-    } catch {
-      failed = true;
+    } catch (error) {
+      failure = { error };
     }
     urgent = this.urgent();
     if (urgent) return this.settle(urgent);
-    if (failed) {
+    if (failure) {
       this.harvest.fail(clock.nowMs());
-      log.warn("Harvest failed. Retrying after a pause.");
+      log.warn("Harvest failed. Retrying after a pause.", failure);
       return "error";
     }
     this.harvest.reset();

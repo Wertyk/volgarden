@@ -220,7 +220,7 @@ it("maps refusals and never echoes request bodies, secrets, IPs or RPC errors", 
     event: "request_failed",
     action: "join",
     season_id: "9007199254740993",
-    reason: "TypeError",
+    reason: "unexpected_TypeError",
   });
   relay.mockRejectedValueOnce(Object.assign(Error(secret), { status: 502 }));
   expect((await post("/api/withdraw", { transaction: secret })).status).toBe(503);
@@ -228,7 +228,7 @@ it("maps refusals and never echoes request bodies, secrets, IPs or RPC errors", 
     event: "request_failed",
     action: "withdraw",
     season_id: "9007199254740993",
-    reason: "HTTP 502",
+    reason: "http_502",
   });
   relay.mockRejectedValueOnce(new Refused(secret));
   const refused = await post("/api/withdraw", { transaction: secret });

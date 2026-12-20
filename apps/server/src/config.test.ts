@@ -86,14 +86,14 @@ it("keeps all three secrets out of public configuration, response headers, error
   ].map(reason);
   expect(reasons).toEqual([
     "Slippage",
-    "GameError",
-    "HTTP 429",
-    "RPC -32005",
+    "unexpected_GameError",
+    "http_429",
+    "rpc_-32005",
     "timeout",
     "timeout",
-    "RangeError",
-    "Unknown",
-    "Unknown",
+    "unexpected_RangeError",
+    "unexpected_NonError",
+    "unexpected_NonError",
   ]);
   output.push(...reasons);
   const exposed = JSON.stringify([

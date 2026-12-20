@@ -71,7 +71,7 @@ export interface Random {
 export interface Log {
   warn(
     message: string,
-    context?: { action: "join" | "trade"; seasonId: bigint; error: unknown },
+    context?: { error: unknown } | { action: "join" | "trade"; seasonId: bigint; error: unknown },
   ): void;
 }
 export interface Game {

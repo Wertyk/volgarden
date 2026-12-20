@@ -83,9 +83,35 @@ node apps/server/dist/server.mjs        # with the settings in the environment
 
 The web build uses `SITE_URL` for the canonical link and preview image. It defaults to `https://volgarden.fly.dev` and accepts an HTTPS origin without a path, credentials, query or fragment. For a custom domain, run `fly deploy --ha=false --build-arg SITE_URL=https://garden.example`. For a local build, run `SITE_URL=https://garden.example pnpm --filter @volgarden/web build`. Rebuild the image when the public origin changes.
 
+### Server event log
+
+The server writes one JSON event per line to stdout. On Fly.io, use `fly logs`. For `bot_deferred`, `keeper_retry`, `snapshot_failed`, `step_failed` and `request_failed`, read `reason` together with `action` and `season_id`. The season is null before the first snapshot. When a transaction signature is present, check its status before taking action. A timeout alone cannot tell you whether the transaction landed.
+
+| Reason                                       | Source and what to check                                                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                                    | An RPC read, send, confirmation or fetch deadline elapsed. Check RPC latency.                                                                                 |
+| `aborted`                                    | Node or the HTTP client cancelled the request. Check for shutdown or cancellation.                                                                            |
+| `network_<code>`                             | Node or Undici reported a DNS or connection failure. The suffix identifies the system error.                                                                  |
+| `http_<status>`                              | The RPC endpoint returned an HTTP status. Check rate limits for `http_429` and service availability for `http_503`.                                           |
+| `rpc_<code>`                                 | A JSON-RPC error. `rpc_-32005` means the node is unhealthy. `rpc_-32002` means preflight failed. A known refusal or expiry inside preflight takes precedence. |
+| `transaction_expired`                        | Kit reported that the last valid block height passed or the node could not find the blockhash. Check blockhash freshness and node lag.                        |
+| `transaction_failed`                         | The sender saw a failed transaction without a recognized VolGarden error. Inspect the transaction by signature.                                               |
+| `order_expired`                              | The bot could no longer trade at the pre-send check. Check the trading window, reserves and visitor activity.                                                 |
+| `TradingClosed`, `Slippage`, `SeasonChanged` | Known program, quote and application errors keep their names. Compare the order with the current market state.                                                |
+| `Limited`, `LowSponsorBalance`               | Check the sponsor's quotas and available funds.                                                                                                               |
+| `JoinPending`, `Duplicate`                   | Check the pending receipt or an earlier submission.                                                                                                           |
+| `Refused`, `InvalidConfig`                   | Check request validity or server configuration.                                                                                                               |
+| `unexpected_<Class>`                         | Investigate the failing action. `unexpected_Error` also covers unsafe class names. `unexpected_NonError` covers unrecognized thrown values.                   |
+
+For `network_`, check DNS for `EAI_AGAIN` and `ENOTFOUND`, routing for `EHOSTDOWN`, `EHOSTUNREACH`, `ENETDOWN`, `ENETRESET` and `ENETUNREACH`, and the connection for `ECONNABORTED`, `ECONNREFUSED`, `ECONNRESET`, `EPIPE` and `UND_ERR_SOCKET`.
+
+The [generated program errors](../packages/solana/src/generated/errors/volgarden.ts) list on-chain names. Local checks also supply `SeasonChanged`, `InvalidSlippage`, `BotGrantTooSmall`, `InvalidMarket`, `InvalidPlayer`, `DestinationUnavailable` and `destination`.
+
+Process events `startup_failed`, `server_error`, `uncaught` and `rejection` use the same reasons. The logger follows up to 16 errors in a cause chain and stops at cycles. It accepts only known codes, HTTP statuses from 100 to 599, negative RPC codes of up to five digits and alphanumeric class names of up to 31 characters starting with a capital letter. It omits error text, URLs, headers, keys, visitor addresses and request bodies.
+
 ## Market operator
 
-The orchestrator runs `pnpm market <command>` with `KEYS_DIR` pointing outside the repository. The CLI uses `keeper.json` in Solana CLI format as the market admin and fee payer. The default network is Solana devnet with the MagicBlock EU rollup and SOL/USD feed. Override endpoints with `BASE_RPC`, `BASE_WS`, `ER_RPC` and `ER_WS`. Keep `PROGRAM` and `FEED` consistent across commands. Changing the admin or feed selects a different market.
+The operator runs `pnpm market <command>` with `KEYS_DIR` pointing outside the repository. The CLI uses `keeper.json` in Solana CLI format as the market admin and fee payer. The default network is Solana devnet with the MagicBlock EU rollup and SOL/USD feed. Override endpoints with `BASE_RPC`, `BASE_WS`, `ER_RPC` and `ER_WS`. Keep `PROGRAM` and `FEED` consistent across commands. Changing the admin or feed selects a different market.
 
 | Command      | Behavior                                                                                 |
 | ------------ | ---------------------------------------------------------------------------------------- |

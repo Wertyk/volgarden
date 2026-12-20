@@ -1,4 +1,10 @@
+import {
+  SOLANA_ERROR__BLOCK_HEIGHT_EXCEEDED,
+  SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
+  SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
+} from "@solana/kit";
 import { GameError } from "@volgarden/application";
+import * as solana from "@volgarden/solana";
 
 type Failure =
   "snapshot_failed" | "step_failed" | "request_failed" | "keeper_retry" | "bot_deferred";
@@ -27,34 +33,129 @@ export type Entry =
     };
 export type Log = (entry: Entry) => void;
 
-const identifier = /^[A-Z][A-Za-z0-9_]{0,31}$/;
+// GameError also accepts arbitrary strings. Admit only local reasons and generated program names.
+const gameReasons = new Set([
+  "BotGrantTooSmall",
+  "DestinationUnavailable",
+  "InvalidMarket",
+  "InvalidPlayer",
+  "InvalidSlippage",
+  "SeasonChanged",
+  "destination",
+]);
+for (const [key, code] of Object.entries(solana)) {
+  if (!key.startsWith("VOLGARDEN_ERROR__") || typeof code !== "number") continue;
+  const name = solana.programError({ code });
+  if (name) gameReasons.add(name);
+}
+const namedErrors = new Set([
+  "Duplicate",
+  "InvalidConfig",
+  "JoinPending",
+  "Limited",
+  "LowSponsorBalance",
+  "Refused",
+]);
+const networkCodes = new Set([
+  "EAI_AGAIN",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTDOWN",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "ENETRESET",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EPIPE",
+  "UND_ERR_SOCKET",
+]);
+const timeouts = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+]);
+// The adapters still throw plain Errors for these local deadlines and refusals.
+const localReasons = new Map([
+  ["RPC read timed out", "timeout"],
+  ["Transaction timed out", "timeout"],
+  ["Confirmation timed out", "timeout"],
+  ["Confirmation timed out. Resume to check again.", "timeout"],
+  ["Bot order expired", "order_expired"],
+  ["Transaction failed", "transaction_failed"],
+]);
 
-// Only select numeric status fields. Kit's context may also contain headers and RPC logs.
-export function reason(error: unknown): string {
-  if (error instanceof GameError) return identifier.test(error.code) ? error.code : "GameError";
-  if (!error || typeof error !== "object") return "Unknown";
-  const { status, statusCode, context, code } = error as {
-    status?: unknown;
-    statusCode?: unknown;
-    context?: { statusCode?: unknown; __code?: unknown };
-    code?: unknown;
-  };
-  const http = context?.statusCode ?? statusCode ?? status;
-  if (typeof http === "number" && Number.isInteger(http) && http >= 100 && http <= 599)
-    return `HTTP ${http}`;
-  const rpc = context?.__code ?? code;
-  if (typeof rpc === "number" && Number.isSafeInteger(rpc) && rpc < 0) return `RPC ${rpc}`;
+interface FailureDetails {
+  code?: unknown;
+  status?: unknown;
+  statusCode?: unknown;
+  context?: { statusCode?: unknown; __code?: unknown; code?: unknown };
+  InstructionError?: unknown;
+  cause?: unknown;
+}
+
+function errorClass(error: Error): string {
+  const prototype = Object.getPrototypeOf(error);
+  const ctor = prototype?.constructor;
+  if (typeof ctor !== "function" || ctor.prototype !== prototype) return "Error";
+  const name = ctor.name;
+  return typeof name === "string" && /^[A-Z][A-Za-z0-9]{0,30}$/.test(name) ? name : "Error";
+}
+
+function knownReason(error: FailureDetails): string | undefined {
+  const { code, context, InstructionError } = error;
+  if (typeof code === "string") {
+    if (error instanceof GameError) return gameReasons.has(code) ? code : undefined;
+    if (timeouts.has(code)) return "timeout";
+    if (code === "ABORT_ERR" || code === "UND_ERR_ABORTED") return "aborted";
+    if (networkCodes.has(code)) return `network_${code}`;
+  }
   if (
-    code === "ETIMEDOUT" ||
-    (error instanceof Error &&
-      (error.name === "TimeoutError" ||
-        error.message === "Transaction timed out" ||
-        error.message === "Confirmation timed out"))
+    context?.__code === SOLANA_ERROR__BLOCK_HEIGHT_EXCEEDED ||
+    context?.__code === SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND
   )
-    return "timeout";
-  if (!(error instanceof Error)) return "Unknown";
-  const name = Object.getPrototypeOf(error)?.constructor?.name;
-  return typeof name === "string" && identifier.test(name) ? name : "Error";
+    return "transaction_expired";
+  const http = context?.statusCode ?? error.statusCode ?? error.status;
+  if (typeof http === "number" && Number.isInteger(http) && http >= 100 && http <= 599)
+    return `http_${http}`;
+  if (context?.__code === SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM)
+    return solana.programError({ code: context.code });
+  if (Array.isArray(InstructionError))
+    return solana.programError({ Custom: InstructionError[1]?.Custom });
+  if (error instanceof Error) {
+    if (error.name === "TimeoutError") return "timeout";
+    if (error.name === "AbortError") return "aborted";
+    const name = errorClass(error);
+    if (namedErrors.has(name)) return name;
+    if (name === "Error") return localReasons.get(error.message);
+  }
+}
+
+export function reason(error: unknown): string {
+  try {
+    const seen = new Set<object>();
+    let rpc: string | undefined;
+    let current = error;
+    while (current && typeof current === "object" && !seen.has(current) && seen.size < 16) {
+      seen.add(current);
+      const details: FailureDetails = current;
+      // Kit puts arbitrary RPC data in context and the actual preflight refusal in cause.
+      const code = details.context?.__code ?? details.code;
+      if (typeof code === "number" && Number.isInteger(code) && code >= -99999 && code < 0) {
+        rpc = `rpc_${code}`;
+      } else {
+        const known = knownReason(details);
+        if (known) return known;
+      }
+      current = details.cause;
+    }
+    if (rpc) return rpc;
+    return error instanceof Error ? `unexpected_${errorClass(error)}` : "unexpected_NonError";
+  } catch {
+    // Even property access on a thrown object can fail.
+    return "unexpected_Error";
+  }
 }
 
 export function failure(

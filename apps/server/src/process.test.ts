@@ -235,7 +235,7 @@ it("runs the bundled server with loopback RPC, drains a live connection and a pe
         event: "request_failed",
         action: "join",
         season_id: "7",
-        reason: "HTTP 503",
+        reason: "http_503",
       }),
     );
     expect(entries.filter((e) => e.event === "player_joined")).toEqual([

@@ -240,8 +240,8 @@ export class RunBots {
           this.allowed,
         );
       }
-    } catch {
-      log.warn("Bot skipped a trade.");
+    } catch (error) {
+      log.warn("Bot skipped a trade.", { error });
     } finally {
       this.allowed = undefined;
       this.busy = false;
