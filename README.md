@@ -6,7 +6,7 @@ VolGarden is a live volatility market on a MagicBlock Ephemeral Rollup. A season
 
 **Play:** [volgarden.fly.dev](https://volgarden.fly.dev) · no wallet, no SOL, no pop-ups. One click creates a player with 1,000 DEW, a devnet test token with no value. The sponsor account pays for it, within daily limits.
 
-**Video:** [66-second demo, one live season](VolGarden-demo.mp4)
+**Video:** [66 seconds, one live season](https://youtu.be/Z13ci7wvTuE) · [file](VolGarden-demo.mp4)
 
 **Pitch:** [PDF](VolGarden-pitch.pdf) · [PowerPoint with speaker notes](VolGarden-pitch.pptx)
 
