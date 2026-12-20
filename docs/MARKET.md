@@ -49,6 +49,12 @@ By the end of trading most of the season has been measured, and whoever reads th
 
 With the earlier settings we can compare. In 427 live seasons, 52 to 478, Storm won 42%, the simulation says 44%. Over seasons 28 to 481 the treasury lost 5.3% of the deposit per season, the simulation says 4.7%. The live traders were our bots and a few test players.
 
+## After the change
+
+The first twenty full seasons with the new settings, 488 to 507 on Sunday morning, were harder than the average. Storm won 5 of 20 and the pool lost 10.4% of its deposit per season. SOL moved in bursts that morning, so a season was often far calmer or far rougher than the minutes before it.
+
+Replaying the same hours gives the simulator's answer: the pool loses 10 to 13% with the new settings and 9 to 14% with the old ones. Over the whole recording including that morning, Storm wins 49 to 51% with the new settings and 42 to 45% with the old ones, and the pool loses 4.3 to 4.9% against 4.9 to 5.4%. The ranges are three runs with different random bells and traders. So we kept the new settings, and a bad hour can cost the pool twice its average.
+
 ## What this does not show
 
-The settings were chosen on the same recording that the tables describe, and it covers one weekend. New data can give other numbers. The simulation assumes an exact crank, no network delay and instant randomness.
+The settings were chosen on the same recording that the tables describe, and it covers one weekend. New data can give other numbers, as the first morning shows. The simulation assumes an exact crank, no network delay and instant randomness.

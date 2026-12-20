@@ -51,17 +51,19 @@ The verifier is one Python file with no dependencies. It downloads the successfu
 
 ## Measured on devnet
 
-Twenty seasons in a row, 30 to 49, run by the server and the bots without manual intervention. Every number comes from [`evidence/`](evidence).
+Seasons 53 to 512 ran back to back for 16 hours, from Saturday afternoon to Sunday morning, and none was void. The server was restarted once, in the middle of season 487, and finished that season. [`evidence/seasons.csv`](evidence/seasons.csv) lists the results, and the verifier recomputes any of them by number. Two blocks of twenty consecutive seasons, 30 to 49 and 488 to 507, are stored in [`evidence/`](evidence) with every price reading and trade:
 
-|                                                         |                                    |
-| ------------------------------------------------------- | ---------------------------------- |
-| Seasons recomputed by the verifier without a difference | 20 of 20                           |
-| Void seasons                                            | 0                                  |
-| Fresh price readings in these seasons                   | 23,911                             |
-| Time between two readings, median / worst               | 10 / 13 slots, about 100 / 130 ms  |
-| From the request for randomness to the bell, median     | 2 slots                            |
-| Network fees paid by players on the rollup              | 0                                  |
-| Seasons won by Storm                                    | 11 of 20, median Storm payout 0.51 |
+|                                                         |                                   |
+| ------------------------------------------------------- | --------------------------------- |
+| Seasons recomputed by the verifier without a difference | 40 of 40                          |
+| Void seasons, in these 40 and in all 461 of the list    | 0                                 |
+| Fresh price readings in these seasons                   | 47,809                            |
+| Time between two readings, median / worst               | 10 / 51 slots, about 100 / 510 ms |
+| From the request for randomness to the bell, median     | 2 slots                           |
+| Network fees paid by players on the rollup              | 0                                 |
+| Seasons won by Storm, in these 40 / in the whole list   | 16 of 40 / 195 of 461             |
+
+[`docs/MARKET.md`](docs/MARKET.md) explains how the settings of the market were chosen, how much the pool loses to informed traders, and how live seasons compare with the simulation.
 
 ## Addresses
 
