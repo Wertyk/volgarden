@@ -33,13 +33,13 @@ Realised volatility is a sum over every price move, so someone has to look at th
 
 | MagicBlock part                         | What it does in VolGarden                                                                                                                                                                                     | Without it                                              |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| **Ephemeral Rollup**                    | The market and all players are delegated. Trades, ticks, the bell and harvests run there with zero fees.                                                                                                      | Players pay for every trade and need SOL.               |
+| **Ephemeral Rollup**                    | The market and all players are delegated. Trades, ticks, the bell and harvests run there without network fees.                                                                                                | Players pay for every trade and need SOL.               |
 | **Hydra crank**                         | Calls `tick` every 10 slots, about every 100 ms. No player and no bot can call it. If the crank is silent for at least 100 slots, the market admin may tick instead, and the price still comes from the feed. | A trusted bot decides which prices count.               |
 | **Pyth Lazer price feed on the rollup** | The program reads the SOL/USD account directly and checks its address, owner and age.                                                                                                                         | Prices are passed in by a client.                       |
 | **VRF**                                 | Picks the bell second after trading has closed.                                                                                                                                                               | Whoever sends the last transaction can time the result. |
 | **Commit and undelegate**               | Your balance returns to Solana and you withdraw DEW to any wallet.                                                                                                                                            | Points in a database.                                   |
 
-Your key is created in the browser and holds no SOL. It signs trades on the rollup directly. The server pays only for what happens on Solana: joining and withdrawing.
+Your key is created in the browser and holds no SOL. It signs your trades on the rollup directly. You pay no network fee. The market itself charges 2% in DEW on a buy or a sale, and the fee goes to the treasury. The server pays only for what happens on Solana: joining and withdrawing.
 
 ## Check it, do not trust it
 
@@ -47,7 +47,7 @@ Your key is created in the browser and holds no SOL. It signs trades on the roll
 python3 -I scripts/verify.py --last 1
 ```
 
-The verifier is one Python file with no dependencies. It downloads the successful transactions of a season from the rollup, replays them and recomputes the sum of squares, the bell from the VRF bytes, the payout curve and every harvest. Then it compares them with what the program recorded. It shares no code with the program. What it has to take on trust is printed in every report: the rollup's history, the oracle's prices, the program's check of the VRF signature and the parameters at the opening. The `/proof` page of the site shows the same reports. [`evidence/`](evidence) holds them with the prices and trades they were computed from. A complete check needs the transaction history of the rollup.
+The verifier is one Python file with no dependencies. It downloads the successful transactions of a season from the rollup, replays the recorded oracle prices and recomputes the sum of squares, the bell from the VRF bytes, the payout curve and every harvest. Then it compares them with what the program recorded. It shares no code with the program. What it has to take on trust is printed in every report: the rollup's history, the oracle's prices, the program's check of the VRF signature, and what the season opened with: the pool deposit, the settings and the usual volatility. The `/proof` page of the site shows the same reports. [`evidence/`](evidence) holds them with the prices and trades they were computed from. A complete check needs the transaction history of the rollup.
 
 ## Measured on devnet
 
@@ -77,17 +77,17 @@ Seasons 53 to 512 ran back to back for 16 hours, from Saturday afternoon to Sund
 
 ## The money
 
-- Every share is backed. The vault on Solana holds player balances + treasury + the collateral of the season + payouts that are not harvested yet. `pnpm market audit` checks this to the last unit. It reads both networks, so run it on a quiet market.
-- All money is integer. Every division rounds in favour of the pool.
+- Every share is backed. The vault on Solana holds player balances + treasury + the collateral of the season + payouts that are not harvested yet. The operator command `pnpm market audit` checks this to the last unit. It needs the market's admin key file and reads both networks, so run it on a quiet market.
+- All money is integer. Fees round up, what a trade or a claim pays rounds down. Storm's payout rounds down and Calm gets the rest, so a pair is exactly 1 DEW.
 - If the program measured fewer than 100 of the 120 seconds, or no bell arrives within ten minutes after the season, it is void and both sides pay 0.50.
 - Prices older than five seconds are refused, and a season opens only right after a fresh reading.
 
 ## What it does not do
 
 - It runs on devnet with a worthless test token. The program has had no external security audit.
-- The season pool is seeded by the treasury and can lose money to well-informed traders, above all just before the lock. The random bell and the fee reduce this and do not remove it.
+- The season pool is seeded by the treasury and loses money to well-informed traders, above all just before the lock. The random bell and the fee reduce this and do not remove it. [`docs/MARKET.md`](docs/MARKET.md) says how much.
 - The four residents of the garden are bots. They are marked as bots everywhere and keep the market from being empty.
-- The admin can change the parameters between seasons, never during one.
+- The admin can change the parameters between seasons, never during one. The admin also maintains the crank: it can stop it, and it can take readings itself once the crank has been silent for 100 slots. The price then still comes from the feed and the bell from the VRF, but missing readings change the measured shaking, and fewer than 100 measured seconds void the season. Gaps are visible: the verifier reports the longest one of every season.
 
 ## How it is built
 
@@ -111,11 +111,13 @@ Dependencies point inwards only.
 
 ## Run it
 
-Node 26, pnpm, Rust 1.89, Anchor 1.2.2 and Solana CLI 4.1.2.
+Node 26, pnpm 12.26, Python 3.11 or newer, Rust 1.89, Anchor 1.2.2 and Solana CLI 4.1.2. The site alone needs only Node and pnpm, the verifier only Python.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check                                # lint, types, all tests, program build, MagicSVM
+pnpm check                                # lint, types of the packages, unit tests, verifier tests, program build, Rust and MagicSVM tests
+pnpm --filter @volgarden/web check        # types and build of the site, the same for @volgarden/server
+pnpm --filter @volgarden/web test:e2e     # browser tests, once Playwright's Chromium is installed
 pnpm --filter @volgarden/web dev          # then open /?fake=live to see the site without a network
 ```
 

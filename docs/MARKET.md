@@ -51,7 +51,7 @@ With the earlier settings we can compare. In 427 live seasons, 52 to 478, Storm 
 
 ## After the change
 
-The first twenty full seasons with the new settings, 488 to 507 on Sunday morning, were harder than the average. Storm won 5 of 20 and the pool lost 10.4% of its deposit per season. SOL moved in bursts that morning, so a season was often far calmer or far rougher than the minutes before it.
+Twenty seasons with the new settings, 488 to 507 on Sunday morning, were harder than the average. Storm won 5 of 20 and the pool lost 9.2% of its deposit per season, trading fees included as everywhere on this page. SOL moved in bursts that morning, so a season was often far calmer or far rougher than the minutes before it.
 
 Replaying the same hours gives the simulator's answer: the pool loses 10 to 13% with the new settings and 9 to 14% with the old ones. Over the whole recording including that morning, Storm wins 49 to 51% with the new settings and 42 to 45% with the old ones, and the pool loses 4.3 to 4.9% against 4.9 to 5.4%. The ranges are three runs with different random bells and traders. So we kept the new settings, and a bad hour can cost the pool twice its average.
 
